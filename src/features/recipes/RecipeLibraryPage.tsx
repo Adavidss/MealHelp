@@ -465,7 +465,7 @@ export function RecipeLibraryPage() {
                     }
                   >
                     <span>
-                      {withoutPhotos.length} without a photo
+                      {withoutPhotos.length} without an image
                       {withPhotos.length === 0 ? ' — everything matching' : ''}
                     </span>
                     {showAll ? (

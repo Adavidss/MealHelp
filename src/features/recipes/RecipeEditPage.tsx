@@ -25,6 +25,7 @@ import { NUTRIENTS, type NutrientKey, type Nutrition, type NutritionSource } fro
 import { useToast } from '@/components/common/Toast'
 import { isImageFile, resizeImageFile } from '@/utils/image'
 import { newId } from '@/utils/id'
+import { isRecipeCover, recipeCoverUrl, recipeImagePrompt, RECIPE_COVERS } from './recipeCovers'
 import styles from './RecipeEditPage.module.css'
 
 interface FormState {
@@ -142,17 +143,17 @@ export function RecipeEditPage() {
   const [pasteOpen, setPasteOpen] = useState(
     Boolean((location.state as { paste?: boolean } | null)?.paste),
   )
-  const focusNutrition = Boolean((location.state as { focus?: string } | null)?.focus === 'nutrition')
+  const focus = (location.state as { focus?: 'nutrition' | 'cover' } | null)?.focus
   const [nutritionNote, setNutritionNote] = useState<string>()
 
-  // Opened from "Enter it" on a recipe page: land on the nutrition fields.
   useEffect(() => {
-    if (!focusNutrition || loading) return
-    const section = document.getElementById('nutrition-section')
+    if (!focus || loading) return
+    const section = document.getElementById(focus === 'cover' ? 'recipe-cover' : 'nutrition-section')
     const details = section?.closest('details')
     if (details) details.open = true
     section?.scrollIntoView({ block: 'start' })
-  }, [focusNutrition, loading])
+    if (focus === 'cover') document.getElementById('recipe-cover-label')?.focus({ preventScroll: true })
+  }, [focus, loading])
 
   const estimate = () => {
     const result = estimateNutrition({
@@ -197,6 +198,18 @@ export function RecipeEditPage() {
     () => parseIngredientLines(form.ingredientText),
     [form.ingredientText],
   )
+
+  const imagePrompt = recipeImagePrompt(form.title, parsedIngredients.map((ingredient) => ingredient.ingredientName))
+
+  async function copyImagePrompt() {
+    try {
+      await navigator.clipboard.writeText(imagePrompt)
+      toast('Illustration prompt copied.')
+    } catch {
+      document.getElementById('recipe-cover-prompt')?.focus()
+      toast('Copy the selected text to use the prompt.')
+    }
+  }
 
   // What the words on the page say about how it is cooked, offered — never
   // applied — because a suggestion the user has to tap is one they can see.
@@ -268,6 +281,7 @@ export function RecipeEditPage() {
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (saving || imageBusy) return
     if (!form.title.trim()) {
       setError('Give the recipe a name so you can find it later.')
       return
@@ -345,7 +359,7 @@ export function RecipeEditPage() {
           <ArrowLeft size={16} aria-hidden="true" />
           Cancel
         </button>
-        <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={saving || imageBusy}>
           {saving ? 'Saving…' : id ? 'Save changes' : 'Save recipe'}
         </button>
       </div>
@@ -612,45 +626,68 @@ export function RecipeEditPage() {
             />
           </div>
 
-          <div className="field">
-            <span className="field-label">Photo</span>
+          <section className={`field ${styles.recipeCover}`} id="recipe-cover" aria-labelledby="recipe-cover-label">
+            <h2 className="field-label" id="recipe-cover-label" tabIndex={-1}>Recipe cover</h2>
             <div className={styles.imageRow}>
-              {form.image ? (
-                <img src={form.image} alt="" className={styles.thumb} />
-              ) : null}
+              {form.image ? <img src={form.image} alt="" className={styles.thumb} /> : null}
               <div className={styles.imageControls}>
                 <label className="btn btn-secondary btn-sm">
-                  {imageBusy ? (
-                    <Loader2 size={15} aria-hidden="true" />
-                  ) : (
-                    <ImagePlus size={15} aria-hidden="true" />
-                  )}
-                  {imageBusy ? 'Processing…' : 'Choose photo'}
+                  {imageBusy ? <Loader2 size={15} aria-hidden="true" /> : <ImagePlus size={15} aria-hidden="true" />}
+                  {imageBusy ? 'Processing…' : 'Upload image'}
                   <input
                     type="file"
                     accept="image/*"
                     className="sr-only"
+                    disabled={imageBusy}
                     onChange={(event) => {
                       const file = event.target.files?.[0]
+                      event.target.value = ''
                       if (file) void handleImage(file)
                     }}
                   />
                 </label>
                 {form.image ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => set('image', '')}
-                  >
-                    Remove
+                  <button type="button" className="btn btn-ghost btn-sm" disabled={imageBusy} onClick={() => set('image', '')}>
+                    Remove image
                   </button>
                 ) : null}
               </div>
             </div>
-            <span className="field-hint">
-              Photos are resized before they are saved, so a large one is fine.
-            </span>
-          </div>
+            {(!form.image || isRecipeCover(form.image)) ? (
+              <>
+                <p className="field-hint">Choose an AI-generated illustration for this recipe.</p>
+                <ul className={styles.coverOptions} aria-label="Generated recipe covers">
+                  {RECIPE_COVERS.map(({ id: coverId, label }) => {
+                    const image = recipeCoverUrl(coverId)
+                    return (
+                      <li key={coverId}>
+                        <button type="button" className={styles.coverOption} aria-pressed={form.image === image}
+                          disabled={imageBusy} onClick={() => set('image', image)}>
+                          <img src={image} alt="" loading="lazy" />
+                          <span>{label}</span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </>
+            ) : null}
+            <details className={styles.imagePrompt}>
+              <summary>Make a custom illustration</summary>
+              <p className="field-hint">Copy this prompt into an image generator, then upload the result here.</p>
+              <textarea
+                className="textarea"
+                id="recipe-cover-prompt"
+                aria-label="Custom illustration prompt"
+                readOnly
+                value={imagePrompt}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <button type="button" className="btn btn-secondary btn-sm" onClick={copyImagePrompt}>
+                Copy prompt
+              </button>
+            </details>
+          </section>
 
           <section id="nutrition-section" className={styles.nutrition}>
             <div className={styles.nutritionHead}>
@@ -829,7 +866,7 @@ export function RecipeEditPage() {
       </details>
 
       <div className={styles.footer}>
-        <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={saving}>
+        <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={saving || imageBusy}>
           {saving ? 'Saving…' : id ? 'Save changes' : 'Save recipe'}
         </button>
       </div>

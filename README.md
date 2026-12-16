@@ -881,6 +881,35 @@ grocery delivery, restaurant discovery, and a chatbot.
 
 Personal project. Recipes shipped with the app were written for it.
 
+### Recipe cover illustrations
+
+Open a recipe’s **More actions → Add a recipe cover**, then choose an
+illustration or upload an image. **Make a custom illustration** gives you a
+prompt based on the recipe title and ingredients. Paste it into an image
+generator and upload the result. MealHelp generates the prompt on your device.
+Bundled covers work offline after the app has loaded.
+
+The five illustrations in `public/recipe-covers/` were made with Codex’s
+built-in image generation and optimized to 720 × 540 WebP. The same prompt
+was used with a different subject and palette for each cover.
+
+```text
+Use case: stylized-concept. Asset type: optional cover illustration for a recipe card in MealHelp, a simple weekly meal planner. Subject: {subject} Style: contemporary cookbook editorial illustration, painted dry gouache and colored pencil on fine cream paper, recognizably hand-painted and clearly an illustration, clean silhouettes, subtle natural grain.
+Composition: landscape crop around 4:3, centered single dish with full vessel visible, generous clean margin keeping subject within central two-thirds for small mobile thumb and wide crop.
+Quiet warm cream paper backdrop, subtle ground shadow.
+Palette: {palette} against ivory; restrained, sophisticated, no gradients or glossy 3D.
+No text, logos, borders, watermark, hands or loose props.
+Highest priority: clean legibility at 64 pixels and an appetizing but illustrative appearance.
+```
+
+| File | Subject | Palette |
+| --- | --- | --- |
+| `soup.webp` | A deep ivory soup bowl of rustic tomato and red lentil soup, with a few sage-green herb flecks. | muted rust and soft olive |
+| `pasta.webp` | A shallow cream plate of loosely twirled wide ribbon pasta with a little Parmesan and basil. | olive, cream and warm golden ochre |
+| `tray.webp` | A small enamel sheet pan of roasted vegetables and a golden roast, viewed from straight above. | paprika, carrot, sage and light pewter |
+| `greens.webp` | A broad off-white bowl with crisp leafy greens, sliced cucumber, beans and a few vibrant radish slices. | olive green, cream and a restrained pink accent |
+| `breakfast.webp` | A small off-white ceramic bowl of oatmeal with blueberries and a few sliced pears. | golden oat, slate blue and soft cream |
+
 ### Starter recipe photographs
 
 The pictures on those recipes are not. Each is freely licensed, from Wikimedia
