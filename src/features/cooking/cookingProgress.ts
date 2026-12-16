@@ -4,7 +4,7 @@
  * Cooking is the one time a phone is most likely to be put down, locked,
  * splashed, or taken over by a timer app — and the one time losing your place
  * matters most, because the pot does not go back to the start with you. Step,
- * ticked ingredients and how much you are making are all kept, per recipe,
+ * ticked ingredients and how much you are making are kept for the cooking session,
  * until the meal is finished or the day is over.
  */
 
@@ -25,7 +25,8 @@ type Stored = Record<string, CookingProgress>
 function read(): Stored {
   try {
     const raw = localStorage.getItem(KEY)
-    return raw ? (JSON.parse(raw) as Stored) : {}
+    const parsed: unknown = raw ? JSON.parse(raw) : undefined
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Stored : {}
   } catch {
     return {}
   }
@@ -39,25 +40,32 @@ function write(value: Stored): void {
   }
 }
 
-export function readCookingProgress(recipeId: string): CookingProgress | undefined {
-  const progress = read()[recipeId]
-  if (!progress) return undefined
-  if (Date.now() - progress.at > KEEP_MS) return undefined
-  return progress
+export function readCookingProgress(sessionKey: string): CookingProgress | undefined {
+  const progress = read()[sessionKey]
+  if (!progress || !Number.isInteger(progress.step) || progress.step < 0 ||
+    !Array.isArray(progress.checked) || !Number.isFinite(progress.at) || Date.now() - progress.at > KEEP_MS) {
+    return undefined
+  }
+  const servings = progress.servings
+  return {
+    ...progress,
+    servings: servings !== undefined && Number.isFinite(servings) && servings > 0 ? servings : undefined,
+    checked: progress.checked.filter((id) => typeof id === 'string'),
+  }
 }
 
 export function saveCookingProgress(
-  recipeId: string,
+  sessionKey: string,
   progress: Omit<CookingProgress, 'at'>,
 ): void {
   const stored = read()
-  stored[recipeId] = { ...progress, at: Date.now() }
+  stored[sessionKey] = { ...progress, at: Date.now() }
   write(stored)
 }
 
-export function clearCookingProgress(recipeId: string): void {
+export function clearCookingProgress(sessionKey: string): void {
   const stored = read()
-  if (!(recipeId in stored)) return
-  delete stored[recipeId]
+  if (!(sessionKey in stored)) return
+  delete stored[sessionKey]
   write(stored)
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ChevronLeft, ChevronRight, List, Minus, Plus, Timer, X } from 'lucide-react'
@@ -22,15 +22,38 @@ import styles from './CookingModePage.module.css'
 export function CookingModePage() {
   const { id } = useParams<{ id: string }>()
   const [searchParams] = useSearchParams()
+  const requestedServings = Number(searchParams.get('servings'))
+  const plannedServings = Number.isFinite(requestedServings) && requestedServings > 0 ? requestedServings : undefined
+  const plannedMealId = searchParams.get('plannedMeal') || undefined
+  const progressKey = plannedMealId ? JSON.stringify([id, plannedMealId]) : id ?? ''
+
+  return (
+    <CookingSession
+      key={progressKey}
+      recipeId={id}
+      progressKey={progressKey}
+      plannedMealId={plannedMealId}
+      plannedServings={plannedServings}
+    />
+  )
+}
+
+interface CookingSessionProps {
+  recipeId?: string
+  progressKey: string
+  plannedMealId?: string
+  plannedServings?: number
+}
+
+function CookingSession({ recipeId, progressKey, plannedMealId, plannedServings }: CookingSessionProps) {
   const navigate = useNavigate()
   const { settings } = useSettings()
-
-  const recipe = useLiveQuery(() => (id ? db.recipes.get(id) : undefined), [id])
-
-  const saved = useMemo(() => (id ? readCookingProgress(id) : undefined), [id])
-  const [step, setStep] = useState(saved?.step ?? 0)
-  const [checked, setChecked] = useState<Set<string>>(new Set(saved?.checked ?? []))
-  const [servings, setServings] = useState<number>(saved?.servings ?? 0)
+  const recipe = useLiveQuery(async () => (recipeId ? await db.recipes.get(recipeId) : undefined) ?? null, [recipeId])
+  const [saved] = useState(() => readCookingProgress(progressKey))
+  const [position, setStep] = useState(saved?.step ?? 0)
+  const [checked, setChecked] = useState(() => new Set(saved?.checked ?? []))
+  const [adjustedServings, setAdjustedServings] = useState(saved?.servings)
+  const servings = adjustedServings ?? plannedServings ?? recipe?.servings ?? settings.defaultServings
   const [finishing, setFinishing] = useState(false)
   const [showingSteps, setShowingSteps] = useState(false)
   const [showingIngredients, setShowingIngredients] = useState(false)
@@ -38,20 +61,16 @@ export function CookingModePage() {
   const { timers, start, dismiss } = useTimers()
   useWakeLock(settings.keepScreenAwakeWhileCooking)
 
-  const plannedServings = Number(searchParams.get('servings')) || undefined
-  const plannedMealId = searchParams.get('plannedMeal') ?? undefined
+  const lastScreen = (recipe?.instructions.length ?? 0) + 1
+  const step = Math.min(position, lastScreen)
+  const moveStep = useCallback((change: number) => {
+    setStep((current) => Math.max(0, Math.min(lastScreen, Math.min(current, lastScreen) + change)))
+  }, [lastScreen])
 
   useEffect(() => {
-    if (servings || !recipe) return
-    setServings(plannedServings ?? recipe.servings ?? settings.defaultServings)
-  }, [recipe, servings, plannedServings, settings.defaultServings])
-
-  // Every change is written down: a phone that locks, or a browser that throws
-  // the page away while you are in a timer app, must not cost you your place.
-  useEffect(() => {
-    if (!id || !recipe) return
-    saveCookingProgress(id, { step, checked: [...checked], servings })
-  }, [id, recipe, step, checked, servings])
+    if (!progressKey || !recipe) return
+    saveCookingProgress(progressKey, { step, checked: [...checked], servings })
+  }, [progressKey, recipe, step, checked, servings])
 
   const scale = useMemo(() => {
     if (!recipe?.servings || !servings) return 1
@@ -73,7 +92,7 @@ export function CookingModePage() {
     const dy = touch.clientY - start.y
     // Sideways, and clearly so: scrolling a long ingredient list is not a swipe.
     if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return
-    setStep((current) => (dx < 0 ? current + 1 : Math.max(0, current - 1)))
+    moveStep(dx < 0 ? 1 : -1)
   }
 
   const sections = useMemo(
@@ -84,13 +103,14 @@ export function CookingModePage() {
   // Arrow keys work for a tablet with a keyboard propped up on the counter.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLInputElement) return
-      if (event.key === 'ArrowRight') setStep((s) => s + 1)
-      if (event.key === 'ArrowLeft') setStep((s) => Math.max(0, s - 1))
+      if (!recipe || finishing || event.target instanceof HTMLInputElement) return
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+      event.preventDefault()
+      moveStep(event.key === 'ArrowRight' ? 1 : -1)
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [])
+  }, [recipe, finishing, moveStep])
 
   if (recipe === undefined) {
     return (
@@ -189,7 +209,7 @@ export function CookingModePage() {
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
-                onClick={() => setServings((s) => Math.max(1, (s ?? 1) - 1))}
+                onClick={() => setAdjustedServings((current) => Math.max(1, (current ?? servings) - 1))}
                 aria-label="One fewer serving"
               >
                 <Minus size={20} aria-hidden="true" />
@@ -198,7 +218,7 @@ export function CookingModePage() {
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
-                onClick={() => setServings((s) => (s ?? 1) + 1)}
+                onClick={() => setAdjustedServings((current) => (current ?? servings) + 1)}
                 aria-label="One more serving"
               >
                 <Plus size={20} aria-hidden="true" />
@@ -295,7 +315,7 @@ export function CookingModePage() {
               <button
                 type="button"
                 className="btn btn-secondary btn-lg"
-                onClick={() => start(timerMinutes, `Step ${step} · ${recipe.title}`, recipe.id)}
+                onClick={() => start(timerMinutes, `Step ${step} · ${recipe.title}`, recipe.id, plannedMealId)}
               >
                 <Timer size={19} aria-hidden="true" />
                 Start {formatMinutes(timerMinutes)} timer
@@ -374,7 +394,7 @@ export function CookingModePage() {
         <button
           type="button"
           className="btn btn-secondary btn-lg"
-          onClick={() => setStep((s) => Math.max(0, s - 1))}
+          onClick={() => moveStep(-1)}
           disabled={step === 0}
         >
           <ChevronLeft size={20} aria-hidden="true" />
@@ -383,7 +403,7 @@ export function CookingModePage() {
         <button
           type="button"
           className="btn btn-primary btn-lg"
-          onClick={() => setStep((s) => Math.min(totalSteps + 1, s + 1))}
+          onClick={() => moveStep(1)}
           disabled={atEnd}
         >
           {onIngredients ? 'Start' : 'Next'}
@@ -394,12 +414,12 @@ export function CookingModePage() {
       <FinishCookingDialog
         open={finishing}
         recipe={recipe}
-        defaultServings={servings ?? recipe.servings ?? 4}
+        defaultServings={servings}
         plannedMealId={plannedMealId}
         onClose={() => setFinishing(false)}
         onDone={() => {
           // Cooked and logged: there is no half-finished meal to come back to.
-          clearCookingProgress(recipe.id)
+          clearCookingProgress(progressKey)
           navigate(`/recipes/${recipe.id}`)
         }}
       />

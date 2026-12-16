@@ -24,7 +24,11 @@ export function TimerBar() {
           <button
             type="button"
             className={styles.face}
-            onClick={() => (timer.recipeId ? navigate(`/recipes/${timer.recipeId}/cook`) : undefined)}
+            onClick={() => {
+              if (!timer.recipeId) return
+              const query = timer.plannedMealId ? `?${new URLSearchParams({ plannedMeal: timer.plannedMealId })}` : ''
+              navigate(`/recipes/${timer.recipeId}/cook${query}`)
+            }}
           >
             <Timer size={16} aria-hidden="true" />
             <span className={styles.label}>{timer.label}</span>

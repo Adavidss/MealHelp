@@ -475,6 +475,74 @@ async function checkOffline() {
   process.stdout.write('Offline reload and check-off passed. The saved recipe data survived merge and offline export.\n')
 }
 
+async function checkCookingRecovery() {
+  const second = {
+    ...recipe,
+    id: 'second-cooking-recipe',
+    title: 'Synthetic second recipe',
+    servings: 7,
+    instructions: [{ id: 'second-step', text: 'Set the pot aside.', order: 1, timerMinutes: 2 }],
+  }
+  await chrome.evaluate("location.hash = '#/settings'")
+  await importBackup({ ...fixture, data: { recipes: [second] } })
+  await waitFor(async () => (await readTable('recipes')).some((entry) => entry.id === second.id),
+    'the second test recipe')
+
+  const cook = async (entry, query = '') => {
+    const path = `#/recipes/${entry.id}/cook${query}`
+    await chrome.evaluate(`location.hash = ${JSON.stringify(path)}`)
+    await chrome.wait(`document.querySelector('h1')?.textContent === ${JSON.stringify(entry.title)}`)
+    await chrome.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  }
+
+  await cook(recipe)
+  await chrome.click(button('Start'))
+  await chrome.wait(button('Step 1 of 1'))
+  for (let i = 0; i < 4; i++) {
+    await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight' })
+    await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight' })
+  }
+  await chrome.wait(button("I'm done cooking"))
+  await chrome.click(button('Back'))
+  await chrome.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  const backReturnsToFinalStep = await chrome.evaluate(`Boolean(${button('Step 1 of 1')})`)
+
+  await cook(second)
+  const separateRecipeStartsFresh = await chrome.evaluate(`Boolean(${button('Start')}) &&
+    (${button('One fewer serving')})?.nextElementSibling?.textContent === '7'`)
+
+  await cook(recipe)
+  const originalProgressSurvives = await chrome.evaluate(`Boolean(${button('Step 1 of 1')})`)
+  await cook(recipe, '?servings=9&plannedMeal=test-dinner')
+  const plannedStartsFresh = await chrome.evaluate(`Boolean(${button('Start')}) &&
+    (${button('One fewer serving')})?.nextElementSibling?.textContent === '9'`)
+
+  await chrome.evaluate("location.hash = '#/recipes/missing-cooking-recipe/cook'")
+  await chrome.wait("document.body.textContent.includes('That recipe is no longer in your library.')")
+
+  assert.deepEqual({
+    backReturnsToFinalStep, separateRecipeStartsFresh, originalProgressSurvives,
+    plannedStartsFresh,
+  }, {
+    backReturnsToFinalStep: true, separateRecipeStartsFresh: true, originalProgressSurvives: true,
+    plannedStartsFresh: true,
+  })
+  await cook(second, '?servings=10&plannedMeal=test-second-dinner')
+  await chrome.click(button('Start'))
+  await chrome.click(button('Start 2 min timer'))
+  await chrome.click(button('Leave cooking mode'))
+  await chrome.click(selector('ul[aria-label="Kitchen timers"] li button:first-child'))
+  await chrome.wait("location.hash.includes('plannedMeal=test-second-dinner')")
+  await chrome.wait(button('Step 1 of 1'))
+  await chrome.evaluate('window.beforeCookingTestReload = true')
+  await chrome.send('Page.reload')
+  await chrome.wait(`!window.beforeCookingTestReload && (${button('Step 1 of 1')})`)
+  await chrome.wait(button('Dismiss timer for Step 1 · Synthetic second recipe'))
+  await chrome.click(button('Back'))
+  await chrome.wait(`(${button('One fewer serving')})?.nextElementSibling?.textContent === '10'`)
+  process.stdout.write('Cooking recovered after extra key presses and missing recipe links, kept sessions separate, and resumed the planned meal and its timer offline.\n')
+}
+
 try {
   await prepareBuilds()
   const base = await serveBuilds()
@@ -495,6 +563,7 @@ try {
   await checkNarrowLayout()
   await mergeOlderBackup()
   await checkOffline()
+  await checkCookingRecovery()
   assert.deepEqual(chrome.exceptions, [])
 } catch (error) {
   if (chrome) {

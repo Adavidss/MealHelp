@@ -13,6 +13,7 @@ export interface KitchenTimer {
   done: boolean
   /** So the bar can take you back to the pot this belongs to. */
   recipeId?: string
+  plannedMealId?: string
 }
 
 /**
@@ -126,7 +127,7 @@ export function useTimers() {
     () => timers,
   )
 
-  const start = useCallback((minutes: number, label: string, recipeId?: string) => {
+  const start = useCallback((minutes: number, label: string, recipeId?: string, plannedMealId?: string) => {
     // Unlocking audio here, inside the tap that starts the timer, is what lets
     // iOS play the chime when it finishes minutes later — and the same tap is
     // the only moment a browser will show the notification prompt.
@@ -143,6 +144,7 @@ export function useTimers() {
         remainingMs: totalMs,
         done: false,
         recipeId,
+        plannedMealId,
       },
     ])
     running()
