@@ -12,9 +12,9 @@ import {
 import { useSettings } from '@/app/SettingsContext'
 import { useQuickPlan } from '@/app/QuickPlanContext'
 import { copyWeek, movePlannedMeal } from '@/db/plans'
-import { generateGroceryList } from '@/db/grocery'
-import type { MealSlotConfig, PlannedMeal } from '@/models'
-import { addDays, formatWeekRange, startOfWeek, todayISO } from '@/utils/date'
+import { rebuildGroceryList } from '@/db/grocery'
+import type { MealSlotConfig } from '@/models'
+import { addDays, formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
 import { EmptyState } from '@/components/common/EmptyState'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { useToast } from '@/components/common/Toast'
@@ -38,12 +38,14 @@ export function PlannerPage() {
   const { toast } = useToast()
   const { planMeal } = useQuickPlan()
 
-  const weekStart = weekParam ?? startOfWeek(todayISO(), settings.weekStartsOn)
+  const weekStart = isISODate(weekParam) ? weekParam : startOfWeek(todayISO(), settings.weekStartsOn)
   const week = usePlannerWeek(weekStart)
   const [tab, setTab] = useSectionTab<PlanTab>(PLAN_TABS, 'week')
 
   const [adding, setAdding] = useState<{ date: string; slot: MealSlotConfig } | null>(null)
-  const [selected, setSelected] = useState<PlannedMeal | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const selected = week.meals.find((meal) => meal.id === selectedId) ?? null
+  const [openingGroceries, setOpeningGroceries] = useState(false)
 
   const mealSlots = settings.mealSlots
 
@@ -72,23 +74,32 @@ export function PlannerPage() {
 
   const today = todayISO()
 
-  const makeGroceryList = async () => {
-    await generateGroceryList(weekStart, week.meals, { planId: week.plan?.id })
-    toast('Grocery list ready.', {
-      tone: 'success',
-      action: { label: 'Open', run: () => navigate('/grocery') },
-    })
+  const openGroceryList = async () => {
+    if (openingGroceries) return
+    setOpeningGroceries(true)
+    try {
+      await rebuildGroceryList(weekStart)
+      navigate(`/grocery?week=${weekStart}`)
+    } catch {
+      toast('Could not open this week’s grocery list. Try again.', { tone: 'error' })
+    } finally {
+      setOpeningGroceries(false)
+    }
   }
 
   const copyLastWeek = async () => {
     const previous = addDays(weekStart, -7)
-    const copied = await copyWeek(previous, weekStart)
-    toast(
-      copied
-        ? `Copied ${copied} meal${copied === 1 ? '' : 's'} from last week.`
-        : 'There was nothing planned last week to copy.',
-      { tone: copied ? 'success' : 'default' },
-    )
+    try {
+      const copied = await copyWeek(previous, weekStart, mealSlots)
+      toast(
+        copied
+          ? `Copied ${copied} meal${copied === 1 ? '' : 's'} into empty slots.`
+          : 'No meals from last week fit the empty slots.',
+        { tone: copied ? 'success' : 'default' },
+      )
+    } catch {
+      toast('Could not copy last week. Try again.', { tone: 'error' })
+    }
   }
 
   if (week.loading) {
@@ -196,8 +207,8 @@ export function PlannerPage() {
         <button
           type="button"
           className="btn btn-secondary"
-          onClick={() => void makeGroceryList()}
-          disabled={summary.cooking === 0}
+          onClick={() => void openGroceryList()}
+          disabled={openingGroceries}
         >
           <ShoppingCart size={17} aria-hidden="true" />
           Grocery list
@@ -236,7 +247,7 @@ export function PlannerPage() {
             slots={mealSlots}
             today={today}
             onAdd={(date, slot) => setAdding({ date, slot })}
-            onOpenMeal={setSelected}
+            onOpenMeal={(meal) => setSelectedId(meal.id)}
             onMove={(mealId, date, slot) => void movePlannedMeal(mealId, date, slot.type, slot.id)}
           />
         </div>
@@ -262,8 +273,8 @@ export function PlannerPage() {
         open={Boolean(selected)}
         meal={selected}
         recipe={selected?.recipeId ? week.recipesById.get(selected.recipeId) : undefined}
-            dates={week.dates}
-        onClose={() => setSelected(null)}
+        dates={week.dates}
+        onClose={() => setSelectedId(null)}
       />
     </div>
   )

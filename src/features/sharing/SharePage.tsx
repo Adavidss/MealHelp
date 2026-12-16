@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Check } from 'lucide-react'
 import { saveRecipe } from '@/db/recipes'
 import { copyGroceryItems } from '@/db/grocery'
@@ -15,6 +15,31 @@ import { formatWeekRange, dayName, startOfWeek, todayISO } from '@/utils/date'
 import { useToast } from '@/components/common/Toast'
 import styles from './SharePage.module.css'
 
+const SHARED_TRIP_KEY = 'mealhelp.sharedGroceryTrip'
+
+interface GroceryTrip {
+  payload: string
+  toggled: Set<number>
+}
+
+function readGroceryTrip(): GroceryTrip | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SHARED_TRIP_KEY) ?? 'null')
+    if (typeof saved?.payload !== 'string' || !Array.isArray(saved.toggled)) return undefined
+    return { payload: saved.payload, toggled: new Set(saved.toggled.filter(Number.isInteger)) }
+  } catch {
+    return undefined
+  }
+}
+
+function saveGroceryTrip(trip: GroceryTrip): void {
+  try {
+    sessionStorage.setItem(SHARED_TRIP_KEY, JSON.stringify({ ...trip, toggled: [...trip.toggled] }))
+  } catch {
+    // The checklist still works for this visit when browser storage is unavailable.
+  }
+}
+
 /**
  * Opens a shared link. The payload arrives in the URL fragment, which browsers
  * never send to a server, so a shared grocery list is decoded entirely on the
@@ -23,14 +48,16 @@ import styles from './SharePage.module.css'
 export function SharePage() {
   const { type, payload } = useParams<{ type: string; payload: string }>()
   const { settings } = useSettings()
+  const navigate = useNavigate()
   const { toast } = useToast()
-  const [groceryTrip, setGroceryTrip] = useState<{ payload?: string; toggled: Set<number> }>()
+  const [groceryTrip, setGroceryTrip] = useState(readGroceryTrip)
   const [copying, setCopying] = useState(false)
 
   const decoded = useMemo(() => {
     if (!payload) return { error: 'This link is missing its contents.' as const }
     try {
-      return { data: decodeShare(payload) }
+      const data = decodeShare(payload)
+      return { data, grocery: data.type === 'grocery' ? readGroceryPayload(data) : undefined }
     } catch {
       return {
         error:
@@ -54,17 +81,20 @@ export function SharePage() {
   const shared = decoded.data
   if (!shared) return null
 
-  if (shared.type === 'grocery' && type === 'grocery') {
-    const { items, weekStart } = readGroceryPayload(shared)
+  if (decoded.grocery && type === 'grocery' && payload) {
+    const { items, weekStart } = decoded.grocery
     const toggled = groceryTrip?.payload === payload ? groceryTrip?.toggled ?? new Set<number>() : new Set<number>()
     const remaining = items.filter((item, index) => item.checked === toggled.has(index))
     const copyRemaining = async () => {
       if (copying || !remaining.length) return
-      const weekToUse = startOfWeek(todayISO(), settings.weekStartsOn)
+      const weekToUse = weekStart ?? startOfWeek(todayISO(), settings.weekStartsOn)
       setCopying(true)
       try {
         await copyGroceryItems(weekToUse, remaining)
-        toast('Added to your grocery list.', { tone: 'success' })
+        toast('Added to your grocery list.', {
+          tone: 'success',
+          action: { label: 'View list', run: () => navigate(`/grocery?week=${weekToUse}`) },
+        })
       } catch {
         toast('Could not copy the grocery items. Try again.', { tone: 'error' })
       } finally {
@@ -92,8 +122,7 @@ export function SharePage() {
         </header>
 
         <p className="text-sm muted">
-          Ticking things off here is just for this shopping trip — it does not
-          change the list on the other device.
+          Check-offs stay with this shared list in this tab.
         </p>
 
         {[...grouped.entries()].map(([category, categoryItems]) => (
@@ -109,14 +138,14 @@ export function SharePage() {
                       <input
                         type="checkbox"
                         checked={isChecked}
-                        onChange={() =>
-                          setGroceryTrip((current) => {
-                            const next = new Set(current?.payload === payload ? current?.toggled : undefined)
-                            if (next.has(index)) next.delete(index)
-                            else next.add(index)
-                            return { payload, toggled: next }
-                          })
-                        }
+                        onChange={() => {
+                          const next = new Set(toggled)
+                          if (next.has(index)) next.delete(index)
+                          else next.add(index)
+                          const trip = { payload, toggled: next }
+                          saveGroceryTrip(trip)
+                          setGroceryTrip(trip)
+                        }}
                         className={styles.checkbox}
                       />
                       <span className={isChecked ? styles.struck : undefined}>

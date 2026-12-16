@@ -180,15 +180,18 @@ export async function recordRejection(recipeId: string): Promise<void> {
 }
 
 export async function recordPlanned(recipeIds: string[]): Promise<void> {
-  const now = nowISO()
-  const recipes = await db.recipes.bulkGet(recipeIds)
-  const updates = recipes
-    .filter((recipe): recipe is Recipe => Boolean(recipe))
-    .map((recipe) => ({
-      ...recipe,
-      timesPlanned: (recipe.timesPlanned ?? 0) + 1,
-      lastPlannedAt: now,
-      updatedAt: now,
-    }))
-  if (updates.length) await db.recipes.bulkPut(updates)
+  if (!recipeIds.length) return
+  await db.transaction('rw', db.recipes, async () => {
+    const now = nowISO()
+    const recipes = await db.recipes.bulkGet([...new Set(recipeIds)])
+    const updates = recipes
+      .filter((recipe): recipe is Recipe => Boolean(recipe))
+      .map((recipe) => ({
+        ...recipe,
+        timesPlanned: (recipe.timesPlanned ?? 0) + 1,
+        lastPlannedAt: now,
+        updatedAt: now,
+      }))
+    if (updates.length) await db.recipes.bulkPut(updates)
+  })
 }

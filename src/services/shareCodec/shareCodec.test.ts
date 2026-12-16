@@ -47,6 +47,22 @@ describe('shareCodec', () => {
     expect(readGroceryPayload(payload).items[0]).toMatchObject({ quantity: 'family pack', checked: true })
   })
 
+  it('shares the outstanding quantity and leaves archived purchases off the shared trip', () => {
+    const payload = groceryPayload([
+      item({ quantities: [{ amount: 3 }], quantityReview: { covered: [{ amount: 2 }] } }),
+      item({ name: 'Tea bags', checked: true, archived: true }),
+    ])
+    expect(readGroceryPayload(payload).items).toEqual([
+      { name: 'Yellow onions', quantity: '1', category: 'Produce', checked: false },
+    ])
+  })
+
+  it('keeps a valid grocery list from a link without a valid week', () => {
+    const payload = { version: 1, type: 'grocery', data: { w: '2026-02-31', i: [['Lemons', '1', 'Produce', 0]] } } as const
+    expect(readGroceryPayload(payload)).toMatchObject({ weekStart: undefined, items: [{ name: 'Lemons' }] })
+    expect(() => readGroceryPayload({ ...payload, data: { i: [['Lemons']] } })).toThrow(/incomplete/)
+  })
+
   it('round-trips a recipe, keeping the lines as written', () => {
     const recipe = makeRecipe({
       title: 'Slow Cooker Chicken Curry',

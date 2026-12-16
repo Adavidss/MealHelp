@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Copy, MessageSquare } from 'lucide-react'
 import type { GroceryList } from '@/models'
 import { groceryListToText } from '@/db/grocery'
@@ -10,7 +10,6 @@ import {
 import { formatWeekRange } from '@/utils/date'
 import { Modal } from '@/components/common/Modal'
 import { QRCode } from '@/components/common/QRCode'
-import { useToast } from '@/components/common/Toast'
 import styles from './ShareDialog.module.css'
 
 interface ShareGroceryDialogProps {
@@ -25,8 +24,18 @@ interface ShareGroceryDialogProps {
  * rather than drawing a code nobody's camera can read.
  */
 export function ShareGroceryDialog({ open, list, onClose }: ShareGroceryDialogProps) {
-  const { toast } = useToast()
   const [remainingOnly, setRemainingOnly] = useState(false)
+  const [copyMessage, setCopyMessage] = useState('')
+  const [copyFallback, setCopyFallback] = useState<string>()
+  const fallbackField = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    const field = fallbackField.current
+    if (!open || !copyFallback || !field) return
+    field.scrollIntoView({ block: 'nearest' })
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(0, field.value.length)
+  }, [open, copyFallback])
 
   const share = useMemo(() => {
     const items = remainingOnly ? unpurchasedOnly(list) : list.items
@@ -54,9 +63,8 @@ export function ShareGroceryDialog({ open, list, onClose }: ShareGroceryDialogPr
       try {
         await navigator.share({ title: 'Shopping list', text })
         return
-      } catch {
-        // Dismissed, or refused: fall through to the sms: link rather than
-        // leaving the tap doing nothing.
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') return
       }
     }
     window.location.href = `sms:?&body=${encodeURIComponent(text)}`
@@ -65,19 +73,18 @@ export function ShareGroceryDialog({ open, list, onClose }: ShareGroceryDialogPr
   const copy = async (text: string, message: string) => {
     try {
       await navigator.clipboard.writeText(text)
-      toast(message, { tone: 'success' })
+      setCopyFallback(undefined)
+      setCopyMessage(message)
     } catch {
-      toast('Your browser blocked the clipboard. Select the text and copy it.', {
-        tone: 'error',
-      })
+      setCopyFallback(text)
+      setCopyMessage('Select and copy the text below.')
     }
   }
 
   return (
     <Modal open={open} title="Share grocery list" onClose={onClose}>
       <p className="text-sm muted">
-        The list is packed into the link itself, so the other device does not need
-        an account and nothing is uploaded anywhere.
+        Anyone with the link can open the list without an account.
       </p>
 
       <div className={styles.qrWrap}>
@@ -88,13 +95,15 @@ export function ShareGroceryDialog({ open, list, onClose }: ShareGroceryDialogPr
             <p>
               This list is too long to fit in a QR code that will scan reliably.
             </p>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setRemainingOnly(true)}
-            >
-              Share only what's left to buy
-            </button>
+            {!remainingOnly ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setRemainingOnly(true)}
+              >
+                Share only what's left to buy
+              </button>
+            ) : null}
           </div>
         )}
       </div>
@@ -148,6 +157,21 @@ export function ShareGroceryDialog({ open, list, onClose }: ShareGroceryDialogPr
           Copy as text
         </button>
       </div>
+      {copyMessage ? (
+        <div className={styles.copyFeedback}>
+          <p className="text-sm" role="status">{copyMessage}</p>
+          {copyFallback ? (
+            <textarea
+              ref={fallbackField}
+              className="textarea"
+              aria-label="Shopping text to copy"
+              value={copyFallback}
+              readOnly
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          ) : null}
+        </div>
+      ) : null}
     </Modal>
   )
 }

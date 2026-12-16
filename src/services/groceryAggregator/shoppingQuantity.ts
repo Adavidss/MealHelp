@@ -1,15 +1,56 @@
 import type { GroceryItem, GroceryQuantity } from '@/models'
 import { parseIngredient } from '@/services/ingredientParser'
-import { formatShoppingQuantity } from '@/services/unitConversion'
+import { combineQuantities, convert, dimensionOf, formatShoppingQuantity } from '@/services/unitConversion'
 
-type ShopperQuantity = Pick<GroceryItem, 'quantities' | 'quantityOverride'>
+type ShopperQuantity = Pick<GroceryItem, 'quantities' | 'quantityOverride' | 'quantityReview'>
+type MeasuredQuantity = GroceryQuantity & { amount: number }
+
+function isMeasured(quantity: GroceryQuantity): quantity is MeasuredQuantity {
+  return !quantity.freeform && quantity.amount !== undefined &&
+    Number.isFinite(quantity.amount) && quantity.amount > 0
+}
+
+/**
+ * Subtract known coverage in the same units of measure. Null means the
+ * amounts need a shopper's judgment, such as a switch from count to weight.
+ */
+export function remainingGroceryQuantities(
+  needed: GroceryQuantity[],
+  covered: GroceryQuantity[],
+): GroceryQuantity[] | null {
+  if (!needed.length || !covered.length || !needed.every(isMeasured) || !covered.every(isMeasured)) {
+    return null
+  }
+
+  const wanted = combineQuantities(needed).filter(isMeasured)
+  const owned = combineQuantities(covered).filter(isMeasured)
+  const wantedDimensions = new Set(wanted.map((quantity) => dimensionOf(quantity.unit)))
+  if (owned.some((quantity) => !wantedDimensions.has(dimensionOf(quantity.unit)))) return null
+
+  return wanted.flatMap((quantity) => {
+    const old = owned.find((entry) => dimensionOf(entry.unit) === dimensionOf(quantity.unit))
+    if (!old) return [quantity]
+    const coveredAmount = convert(old.amount, old.unit, quantity.unit) ?? 0
+    // Counted purchases round up in the list, so 1.5 onions checked covers two.
+    const amount = quantity.unit
+      ? Math.round((quantity.amount - coveredAmount) * 1000) / 1000
+      : Math.ceil(quantity.amount) - Math.ceil(coveredAmount)
+    return amount > 0 ? [{ ...quantity, amount }] : []
+  })
+}
 
 export function groceryQuantities(item: ShopperQuantity): GroceryQuantity[] {
-  return item.quantityOverride ?? item.quantities
+  if (item.quantityOverride) return item.quantityOverride
+  if (!item.quantityReview) return item.quantities
+  return remainingGroceryQuantities(item.quantities, item.quantityReview.covered) ?? item.quantities
 }
 
 export function shoppingQuantityLabel(item: ShopperQuantity): string {
   return groceryQuantities(item).map(formatShoppingQuantity).filter(Boolean).join(' + ')
+}
+
+export function isArchivedGroceryItem(item: Pick<GroceryItem, 'archived' | 'checked' | 'haveIt'>): boolean {
+  return Boolean(item.archived && (item.checked || item.haveIt))
 }
 
 /** Measured amounts feed the estimate. Package descriptions stay as written. */

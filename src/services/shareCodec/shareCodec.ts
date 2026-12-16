@@ -1,6 +1,7 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { GroceryItem, GroceryList, PlannedMeal, Recipe } from '@/models'
-import { shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { isArchivedGroceryItem, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { isISODate } from '@/utils/date'
 
 /**
  * Share snapshots.
@@ -117,7 +118,7 @@ export function groceryPayload(
 ): SharePayload {
   const wire: GroceryWire = {
     w: weekStart,
-    i: items.map((item) => [
+    i: items.filter((item) => !isArchivedGroceryItem(item)).map((item) => [
       item.name,
       shoppingQuantityLabel(item),
       item.category,
@@ -138,10 +139,16 @@ export function readGroceryPayload(payload: SharePayload): {
   weekStart?: string
   items: SharedGroceryItem[]
 } {
-  const wire = payload.data as GroceryWire
+  const wire = payload.data as Partial<GroceryWire> | undefined
+  if (!wire || !Array.isArray(wire.i) || wire.i.some((row) =>
+    !Array.isArray(row) || typeof row[0] !== 'string' || typeof row[1] !== 'string' ||
+    typeof row[2] !== 'string' || (row[3] !== 0 && row[3] !== 1),
+  )) {
+    throw new Error('This grocery list is incomplete.')
+  }
   return {
-    weekStart: wire.w,
-    items: (wire.i ?? []).map(([name, quantity, category, checked]) => ({
+    weekStart: isISODate(wire.w) ? wire.w : undefined,
+    items: wire.i.map(([name, quantity, category, checked]) => ({
       name,
       quantity,
       category,

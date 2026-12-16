@@ -20,7 +20,7 @@ import {
   normalizeIngredientKey,
   parseIngredient,
 } from '@/services/ingredientParser'
-import { parseShoppingQuantity, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { isArchivedGroceryItem, parseShoppingQuantity, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { formatQuantityRange } from '@/services/unitConversion'
 import { newId, nowISO } from '@/utils/id'
 
@@ -149,12 +149,12 @@ export async function generateGroceryList(
       pantry,
       routineItems: await routineItems(meals),
     })
+    const now = nextStamp(existing?.updatedAt)
     const items =
       existing && options.keepChecked !== false
-        ? mergeGroceryLists(existing.items, generated)
+        ? mergeGroceryLists(existing.items, generated, now)
         : generated
 
-    const now = nextStamp(existing?.updatedAt)
     const list: GroceryList = {
       id: existing?.id ?? newId('gl'),
       planId: options.planId ?? existing?.planId,
@@ -277,6 +277,8 @@ async function mutate(
   })
 }
 
+type GroceryStatus = Pick<GroceryItem, 'checked' | 'haveIt' | 'quantityReview' | 'archived'>
+
 interface GroceryStatusChange {
   previous: GroceryItem
   applied: GroceryItem
@@ -285,15 +287,16 @@ interface GroceryStatusChange {
 async function changeGroceryStatus(
   weekStart: string,
   itemId: string,
-  update: (item: GroceryItem) => Pick<GroceryItem, 'checked' | 'haveIt'>,
+  update: (item: GroceryItem) => GroceryStatus,
 ): Promise<GroceryStatusChange | undefined> {
   let change: GroceryStatusChange | undefined
   await mutate(weekStart, (items) => {
     const current = items.find((item) => item.id === itemId)
     if (!current) return items
     const status = update(current)
-    if (status.checked === current.checked && status.haveIt === current.haveIt) return items
-    const applied = touched({ ...current, checked: status.checked, haveIt: status.haveIt })
+    if (status.checked === current.checked && status.haveIt === current.haveIt &&
+      status.archived === current.archived && status.quantityReview === current.quantityReview) return items
+    const applied = applyGroceryStatus(current, status)
     change = { previous: current, applied }
     return items.map((item) => item.id === itemId ? applied : item)
   })
@@ -313,13 +316,35 @@ export function toggleGroceryItem(
   })
 }
 
+function applyGroceryStatus(item: GroceryItem, status: GroceryStatus): GroceryItem {
+  return touched({
+    ...item,
+    checked: status.checked,
+    haveIt: status.haveIt,
+    archived: status.archived,
+    quantityReview: status.quantityReview,
+  })
+}
+
+export async function restoreGroceryStatuses(weekStart: string, changes: GroceryStatusChange[]): Promise<number> {
+  let restored = 0
+  const byId = new Map(changes.map((change) => [change.applied.id, change]))
+  await mutate(weekStart, (items) => {
+    const next = items.map((item) => {
+      const change = byId.get(item.id)
+      if (!change || item.updatedAt !== change.applied.updatedAt ||
+        item.checked !== change.applied.checked || item.haveIt !== change.applied.haveIt ||
+        item.archived !== change.applied.archived) return item
+      restored++
+      return applyGroceryStatus(item, change.previous)
+    })
+    return restored ? next : items
+  })
+  return restored
+}
+
 export async function restoreGroceryStatus(weekStart: string, change: GroceryStatusChange): Promise<boolean> {
-  const { previous, applied } = change
-  return Boolean(await changeGroceryStatus(weekStart, applied.id, (item) =>
-    item.updatedAt === applied.updatedAt && item.checked === applied.checked && item.haveIt === applied.haveIt
-      ? previous
-      : item,
-  ))
+  return Boolean(await restoreGroceryStatuses(weekStart, [change]))
 }
 
 export function setPantryDecision(
@@ -362,7 +387,7 @@ function includePurchase(items: GroceryItem[], purchase: GroceryItem): AddPurcha
 
   const needsPantryCheck = existing.pantryStaple && existing.haveIt === undefined
   if (!existing.checked && !existing.haveIt && !needsPantryCheck) return 'already-listed'
-  items[index] = touched({ ...existing, checked: false, haveIt: false })
+  items[index] = applyGroceryStatus(existing, { checked: false, haveIt: false })
   return 'restored'
 }
 
@@ -467,18 +492,23 @@ export async function setGroceryItemDetails(
   )
 }
 
-export async function clearCheckedItems(weekStart: string): Promise<GroceryItem[]> {
-  let removed: GroceryItem[] = []
+export async function clearCheckedItems(weekStart: string): Promise<GroceryStatusChange[]> {
+  const cleared: GroceryStatusChange[] = []
   await mutate(weekStart, (items) => {
-    removed = items.filter((item) => item.checked || item.haveIt)
-    return removed.length ? items.filter((item) => !item.checked && !item.haveIt) : items
+    const next = items.map((item) => {
+      if ((!item.checked && !item.haveIt) || isArchivedGroceryItem(item)) return item
+      const applied = touched({ ...item, archived: true })
+      cleared.push({ previous: item, applied })
+      return applied
+    })
+    return cleared.length ? next : items
   })
-  return removed
+  return cleared
 }
 
 export async function uncheckAll(weekStart: string): Promise<void> {
   await mutate(weekStart, (items) =>
-    items.map((item) => touched({ ...item, checked: false, haveIt: undefined })),
+    items.map((item) => applyGroceryStatus(item, { checked: false })),
   )
 }
 

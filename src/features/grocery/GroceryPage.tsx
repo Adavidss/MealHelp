@@ -13,6 +13,7 @@ import {
   removeRecipeFromGroceryList,
   restoreGroceryItems,
   restoreGroceryStatus,
+  restoreGroceryStatuses,
   setGroceryItemDetails,
   setPantryDecision,
   toggleGroceryItem,
@@ -20,8 +21,8 @@ import {
 import { GROCERY_CATEGORIES, type GroceryItem, type Recipe } from '@/models'
 import { categoryRank } from '@/services/groceryAggregator'
 import { matchByIngredients } from '@/services/recommendationEngine'
-import { shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
-import { formatWeekRange, startOfWeek, todayISO } from '@/utils/date'
+import { isArchivedGroceryItem, remainingGroceryQuantities, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
 import { SearchField } from '@/components/common/SearchField'
@@ -39,8 +40,8 @@ export function GroceryPage() {
   const { toast } = useToast()
   const [searchParams] = useSearchParams()
 
-  const weekStart =
-    searchParams.get('week') ?? startOfWeek(todayISO(), settings.weekStartsOn)
+  const weekParam = searchParams.get('week')
+  const weekStart = isISODate(weekParam) ? weekParam : startOfWeek(todayISO(), settings.weekStartsOn)
   const [tab, setTab] = useSectionTab<'list' | 'pantry'>(['list', 'pantry'], 'list')
 
   const observedList = useLiveQuery(
@@ -66,16 +67,17 @@ export function GroceryPage() {
   const [shareOpen, setShareOpen] = useState(false)
   const [mealIdeas, setMealIdeas] = useState<Recipe[]>()
 
-  const needle = list?.items.length ? normalizeSearch(query.trim()) : ''
+  const activeItems = useMemo(() => list?.items.filter((item) => !isArchivedGroceryItem(item)) ?? [], [list])
+  const needle = activeItems.length ? normalizeSearch(query.trim()) : ''
   const items = useMemo(() => {
-    const all = list?.items ?? []
+    const all = activeItems
     if (!needle) return all
     const words = needle.split(/\s+/)
     return all.filter((item) => {
       const name = normalizeSearch(item.name)
       return words.every((word) => name.includes(word))
     })
-  }, [list, needle])
+  }, [activeItems, needle])
 
   const { pantryChecks, toBuy, done } = useMemo(() => {
     const pantryChecks: GroceryItem[] = []
@@ -102,8 +104,8 @@ export function GroceryPage() {
   }, [toBuy, list?.categoryOrder])
 
   const extras = list?.extras ?? []
-  const total = list?.items.length ?? 0
-  const remaining = list?.items.filter((item) => !item.checked && !item.haveIt).length ?? 0
+  const total = activeItems.length
+  const remaining = activeItems.filter((item) => !item.checked && !item.haveIt).length
 
   const selectedItem = detail?.week === weekStart
     ? list?.items.find((item) => item.id === detail.id)
@@ -231,11 +233,14 @@ export function GroceryPage() {
   const openDetails = (item: GroceryItem) => setDetail({ week: weekStart, id: item.id })
 
   const clearDone = () => changeList(async () => {
-    const removed = await clearCheckedItems(weekStart)
-    if (removed.length) setUndo({
+    const cleared = await clearCheckedItems(weekStart)
+    if (cleared.length) setUndo({
       week: weekStart,
       message: 'Cleared checked items',
-      run: () => restoreGroceryItems(weekStart, removed),
+      run: async () => {
+        const restored = await restoreGroceryStatuses(weekStart, cleared)
+        if (restored < cleared.length) toast('Some items changed since they were cleared.')
+      },
     })
   })
 
@@ -393,7 +398,7 @@ export function GroceryPage() {
         </p>
       ) : null}
 
-      {observedList === null || list?.items.length === 0 ? (
+      {observedList === null || (list && !total) ? (
         <EmptyState
           title="No list yet"
           description="Add an item or make a list from your meal plan."
@@ -561,7 +566,7 @@ export function GroceryPage() {
             </section>
           ) : null}
 
-          {toolsOpen && list?.items.length ? <CostPanel items={list.items} currency={settings.currency} /> : null}
+          {toolsOpen && total ? <CostPanel items={activeItems} currency={settings.currency} /> : null}
         </div>
       </Modal>
 
@@ -628,6 +633,11 @@ function GroceryRow({
           {item.name}
           {item.optional ? <small className="muted"> (optional)</small> : null}
           {item.haveIt ? <small className={styles.owned}>Already have it</small> : null}
+          {item.quantityReview && !item.quantityOverride ? (
+            <small className={styles.owned}>
+              {remainingGroceryQuantities(item.quantities, item.quantityReview.covered) ? 'More needed' : 'Check amount'}
+            </small>
+          ) : null}
         </span>
         {quantity ? <span className={styles.quantity}>{quantity}</span> : null}
       </label>

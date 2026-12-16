@@ -20,6 +20,12 @@ export function fromISODate(iso: ISODate): Date {
   return new Date(y, (m ?? 1) - 1, d ?? 1)
 }
 
+/** Accept only actual calendar dates from routes and shared links. */
+export function isISODate(value: unknown): value is ISODate {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    toISODate(fromISODate(value)) === value
+}
+
 export function todayISO(): ISODate {
   return toISODate(new Date())
 }

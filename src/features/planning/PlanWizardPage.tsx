@@ -16,10 +16,10 @@ import {
 } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
 import { db } from '@/db/database'
-import { getOrCreatePlan, listPlannedMeals, replacePlanMeals } from '@/db/plans'
+import { getOrCreatePlan, getPlanByWeek, listPlannedMeals, protectedPlanMeals, replacePlanMeals } from '@/db/plans'
 import { saveRecipe } from '@/db/recipes'
 import { recordPlanned, recordRejection } from '@/db/cookEvents'
-import { generateGroceryList } from '@/db/grocery'
+import { rebuildGroceryList } from '@/db/grocery'
 import { pantryKeySet } from '@/db/pantry'
 import { loadPriceBook } from '@/db/prices'
 import {
@@ -30,6 +30,8 @@ import {
   type CookingMethod,
   PLAN_SCOPE_LABELS,
   PLAN_SCOPE_TYPES,
+  slotForMeal,
+  slotsForDate,
   type PlanScope,
   type PlanningRequest,
   type Recipe,
@@ -51,6 +53,7 @@ import {
   dayName,
   dayNameShort,
   formatWeekRange,
+  isISODate,
   monthDay,
   startOfWeek,
   todayISO,
@@ -107,21 +110,23 @@ function applyPreset(current: Preferences, preset: PlanPreset): Preferences {
 
 export function PlanWizardPage() {
   const [searchParams] = useSearchParams()
-  const navigate = useNavigate()
-  const { settings, ready: settingsReady, update } = useSettings()
-  const { toast } = useToast()
-
-  const weekStart =
-    searchParams.get('week') ?? startOfWeek(todayISO(), settings.weekStartsOn)
-  const dates = useMemo(() => weekDates(weekStart), [weekStart])
-  const mealSlots = settings.mealSlots
-  /** The slots that need a recipe chosen; the rest cost the planner nothing. */
-  const cookSlots = mealSlots.filter((slot) => slot.fill === 'cook')
-
+  const { settings } = useSettings()
+  const weekParam = searchParams.get('week')
+  const weekStart = isISODate(weekParam) ? weekParam : startOfWeek(todayISO(), settings.weekStartsOn)
   // Arriving with ?quick=1 (or ?preset=…) means "just plan it": the week is
   // built the moment the library is in, and the form is only a tap away.
   const quick = searchParams.get('quick') === '1'
   const presetId = searchParams.get('preset')
+  return <PlanWizard key={JSON.stringify([weekStart, quick, presetId])} weekStart={weekStart} quick={quick} presetId={presetId} />
+}
+
+function PlanWizard({ weekStart, quick, presetId }: { weekStart: string; quick: boolean; presetId: string | null }) {
+  const navigate = useNavigate()
+  const { settings, ready: settingsReady, update } = useSettings()
+  const { toast } = useToast()
+  const dates = useMemo(() => weekDates(weekStart), [weekStart])
+  const mealSlots = settings.mealSlots
+  const cookSlots = mealSlots.filter((slot) => slot.fill === 'cook')
 
   // Undefined until IndexedDB has answered, so a one-tap plan waits for the
   // real library and pantry rather than planning an empty one.
@@ -130,6 +135,11 @@ export function PlanWizardPage() {
   const pantryItems = useLiveQuery(() => db.pantryItems.toArray(), [], [])
   const ownPrices = useLiveQuery(() => loadPriceBook(), [], new Map())
   const pantry = useLiveQuery(() => pantryKeySet(), [])
+  const observedPins = useLiveQuery(() => db.transaction('r', db.mealPlans, db.plannedMeals, async () => {
+    const plan = await getPlanByWeek(weekStart)
+    return { weekStart, meals: plan ? protectedPlanMeals(await listPlannedMeals(plan.id)) : [] }
+  }), [weekStart])
+  const savedPins = observedPins?.weekStart === weekStart ? observedPins.meals : undefined
 
   const [prefs, setPrefs] = useState<Preferences>(() =>
     preferencesFromSettings(settings.planningDefaults, dates),
@@ -194,7 +204,7 @@ export function PlanWizardPage() {
 
   const buildRequest = (
     using: Preferences,
-    lockedSlots: GeneratedSlot[] = [],
+    lockedPlans: WeekSlotPlan[] = [],
   ): PlanningRequest => ({
     startDate: weekStart,
     dates: [...using.selectedDates].sort(),
@@ -216,20 +226,23 @@ export function PlanWizardPage() {
       .split(',')
       .map((entry) => entry.trim())
       .filter(Boolean),
-    lockedMeals: lockedSlots
-      .filter((slot) => slot.locked)
-      .map((slot) => ({
-        id: `locked-${slot.date}`,
+    lockedMeals: [
+      ...lockedPlans.flatMap(({ slot, meals }) => meals.filter((meal) => meal.locked).map((meal) => ({
+        id: `locked-${slot.id}-${meal.date}`,
         planId: '',
-        date: slot.date,
-        mealType: cookSlots[0]?.type ?? 'dinner',
-        kind: slot.kind === 'custom' ? 'custom' : slot.kind,
-        recipeId: slot.recipeId,
-        servings: slot.servings,
+        date: meal.date,
+        mealType: slot.type,
+        slotId: slot.id,
+        kind: meal.kind,
+        recipeId: meal.recipeId,
+        customName: meal.customName,
+        servings: meal.servings,
         locked: true,
         createdAt: '',
         updatedAt: '',
-      })),
+      }))),
+      ...(savedPins ?? []).map((meal) => ({ ...meal, locked: true })),
+    ],
   })
 
   const webWeek = useWebWeek(
@@ -280,7 +293,7 @@ export function PlanWizardPage() {
    * cooking slot keeps whatever it was configured with in Settings.
    */
   const generateWith = (using: Preferences, keepLocked = false, library?: Recipe[]) => {
-    const locked = keepLocked ? (plans ?? []).flatMap((plan) => plan.meals) : []
+    const locked = keepLocked ? plans ?? [] : []
     const request = buildRequest(using, locked)
     const types = PLAN_SCOPE_TYPES[using.scope]
     const inScope = types ? mealSlots.filter((slot) => types.includes(slot.type)) : mealSlots
@@ -330,7 +343,7 @@ export function PlanWizardPage() {
   const autoPlanned = useRef(false)
   useEffect(() => {
     if (autoPlanned.current || !(quick || presetId)) return
-    if (!settingsReady || !recipes || !pantry || recipes.length === 0) return
+    if (!settingsReady || !recipes || !pantry || !savedPins || recipes.length === 0) return
     autoPlanned.current = true
     const fresh = preferencesFromSettings(settings.planningDefaults, dates)
     const preset = PLAN_PRESETS.find((candidate) => candidate.id === presetId)
@@ -341,7 +354,7 @@ export function PlanWizardPage() {
     // generateWith closes over the current library and settings by design;
     // this runs once, when they are first all present.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quick, presetId, settingsReady, recipes, pantry])
+  }, [quick, presetId, settingsReady, recipes, pantry, savedPins])
 
   /** Everything the wizard does to one meal is addressed by slot and day. */
   const patchPlan = (slotId: string, update: (meals: GeneratedSlot[]) => GeneratedSlot[]) =>
@@ -515,6 +528,7 @@ export function PlanWizardPage() {
             customName: meal.customName,
             servings: meal.servings,
             isLeftover: meal.kind === 'leftover',
+            locked: meal.locked,
             reasons: meal.reasons,
           })),
       )
@@ -523,6 +537,8 @@ export function PlanWizardPage() {
       // rest of the week is left exactly as it was.
       await replacePlanMeals(plan.id, meals, {
         slotIds: plans.map((entry) => entry.slot.id),
+        slots: mealSlots,
+        legacyMealTypes: plans.map((entry) => entry.slot.type),
         dates: [...new Set(plans.flatMap((entry) => entry.meals.map((meal) => meal.date)))],
       })
 
@@ -533,20 +549,23 @@ export function PlanWizardPage() {
           .map((meal) => saved.get(meal.recipeId as string) ?? (meal.recipeId as string)),
       )
 
-      const savedMeals = await listPlannedMeals(plan.id)
-      await generateGroceryList(weekStart, savedMeals, { planId: plan.id })
+      await rebuildGroceryList(weekStart)
 
       toast(
         `Plan accepted — ${existing.length ? 'week updated' : 'week planned'}. Grocery list is ready.`,
         {
           tone: 'success',
-          action: { label: 'Grocery', run: () => navigate('/grocery') },
+          action: { label: 'Grocery', run: () => navigate(`/grocery?week=${weekStart}`) },
         },
       )
       navigate(`/plan/${weekStart}`)
     } finally {
       setAccepting(false)
     }
+  }
+
+  if (!savedPins) {
+    return <div className="page"><p className="muted">Loading your week…</p></div>
   }
 
   if (recipes && recipes.length === 0) {
@@ -939,6 +958,8 @@ export function PlanWizardPage() {
                     if (!meal) return null
                     const key = `${plan.slot.id}:${date}`
                     const open = peeking === key
+                    const persistedPin = savedPins.some((pinned) => pinned.date === date &&
+                      (pinned.slotId ?? slotForMeal(slotsForDate(mealSlots, date), pinned)?.id) === plan.slot.id)
 
                     return (
                       <li
@@ -1004,7 +1025,8 @@ export function PlanWizardPage() {
                                   className="btn btn-ghost btn-icon"
                                   onClick={() => toggleLock(plan.slot.id, date)}
                                   aria-pressed={Boolean(meal.locked)}
-                                  aria-label={meal.locked ? 'Unlock this meal' : 'Lock this meal'}
+                                  aria-label={persistedPin ? 'Locked in the meal plan' : meal.locked ? 'Unlock this meal' : 'Lock this meal'}
+                                  disabled={persistedPin}
                                 >
                                   {meal.locked ? (
                                     <Lock size={16} aria-hidden="true" />
@@ -1028,6 +1050,7 @@ export function PlanWizardPage() {
                                   type="button"
                                   className="btn btn-ghost btn-icon"
                                   onClick={() => setSwapping(key)}
+                                  disabled={persistedPin}
                                   aria-label="Replace with one you choose"
                                   title="Choose a recipe"
                                 >

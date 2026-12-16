@@ -1,21 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { ShoppingCart } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
 import { db } from '@/db/database'
-import { addRecipeToGroceryList } from '@/db/grocery'
+import { addRecipeToGroceryList, getGroceryList } from '@/db/grocery'
 import type { Recipe } from '@/models'
 import { normalizeIngredientKey } from '@/services/ingredientParser'
 import { displayIngredientSections } from '@/features/recipes/ingredientDisplay'
 import { Modal } from '@/components/common/Modal'
 import { useToast } from '@/components/common/Toast'
-import { addDays, dayNameShort, formatWeekRange, startOfWeek, todayISO, weekDates } from '@/utils/date'
+import { addDays, dayNameShort, formatWeekRange, startOfWeek, todayISO } from '@/utils/date'
 import { clearGroceryDraft, readGroceryDraft, saveGroceryDraft } from './groceryDraft'
 import styles from './AddToGroceryDialog.module.css'
 
 interface AddToGroceryDialogProps {
-  open: boolean
   recipe: Recipe
   /** Where to start the servings — usually the recipe's own, at the page's current scale. */
   defaultServings?: number
@@ -30,7 +29,6 @@ interface AddToGroceryDialogProps {
  * than listing a second one.
  */
 export function AddToGroceryDialog({
-  open,
   recipe,
   defaultServings,
   onClose,
@@ -42,37 +40,42 @@ export function AddToGroceryDialog({
   const thisWeek = startOfWeek(todayISO(), settings.weekStartsOn)
   const nextWeek = addDays(thisWeek, 7)
 
-  const [week, setWeek] = useState<string>(thisWeek)
-  const [servings, setServings] = useState<number>(defaultServings ?? recipe.servings ?? 0)
-  const [excluded, setExcluded] = useState<Set<string>>(new Set())
+  const [savedDraft] = useState(() => readGroceryDraft(recipe.id))
+  const [week, setWeek] = useState(savedDraft?.week === nextWeek ? nextWeek : thisWeek)
+  const [drafts, setDrafts] = useState(() => {
+    if (!savedDraft || (savedDraft.week !== thisWeek && savedDraft.week !== nextWeek)) return {}
+    return { [savedDraft.week]: savedDraft }
+  })
   const [saving, setSaving] = useState(false)
-  const [resumed, setResumed] = useState(false)
+  const [error, setError] = useState('')
+  const observed = useLiveQuery(() => db.transaction('r', [db.groceryLists, db.mealPlans, db.plannedMeals], async () => {
+    const list = await getGroceryList(week)
+    const plan = await db.mealPlans.where('weekStart').equals(week).first()
+    const meals = plan ? await db.plannedMeals.where('planId').equals(plan.id).toArray() : []
+    return {
+      week,
+      existing: list?.extras?.find((entry) => entry.recipeId === recipe.id),
+      plannedDates: [...new Set(meals.filter((meal) =>
+        meal.recipeId === recipe.id && meal.kind === 'recipe' && !meal.isLeftover,
+      ).map((meal) => meal.date))].sort(),
+    }
+  }), [week, recipe.id])
+  const current = observed?.week === week ? observed : undefined
+  const existing = current?.existing
+  const draft = drafts[week]
+  const servings = draft?.servings ?? existing?.servings ?? defaultServings ?? recipe.servings ?? 0
+  const knownIngredients = new Set(recipe.ingredients.map((ingredient) => ingredient.id))
+  const excluded = new Set((draft?.excluded ?? existing?.excludedIngredientIds ?? []).filter(
+    (id) => knownIngredients.has(id),
+  ))
+  const resumed = savedDraft?.week === week && draft === savedDraft && Boolean(savedDraft.excluded.length)
+  const plannedDates = current?.plannedDates ?? []
 
-  /*
-   * Reopened where it was left. Unticking twenty ingredients is real work, and
-   * an interruption should not cost it — see groceryDraft. Only ingredients
-   * the recipe still has are carried over, so an edited recipe cannot leave a
-   * draft excluding lines nobody can see.
-   */
-  useEffect(() => {
-    if (!open) return
-    const draft = readGroceryDraft(recipe.id)
-    const known = new Set(recipe.ingredients.map((ingredient) => ingredient.id))
-    const carried = (draft?.excluded ?? []).filter((id) => known.has(id))
-
-    setWeek(draft?.week === nextWeek ? nextWeek : thisWeek)
-    setServings(draft?.servings ?? defaultServings ?? recipe.servings ?? 0)
-    setExcluded(new Set(carried))
-    setResumed(Boolean(draft) && (carried.length > 0 || draft?.week === nextWeek))
-    // thisWeek is derived from today; recomputing on open is the point.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultServings, recipe.id])
-
-  // Every change is the draft: closing the dialog is not a decision to discard.
-  useEffect(() => {
-    if (!open) return
-    saveGroceryDraft(recipe.id, { week, servings, excluded: [...excluded] })
-  }, [open, recipe.id, week, servings, excluded])
+  const updateDraft = (amount: number, excludedIds: Set<string>) => {
+    const next = { week, servings: amount, excluded: [...excludedIds] }
+    setDrafts((previous) => ({ ...previous, [week]: { ...next, at: Date.now() } }))
+    saveGroceryDraft(recipe.id, next)
+  }
 
   const scalable = Boolean(recipe.servings && recipe.servings > 0)
   const scale = scalable && servings > 0 ? servings / (recipe.servings as number) : 1
@@ -91,51 +94,37 @@ export function AddToGroceryDialog({
   )
   const isStaple = (name: string) => stapleKeys.has(normalizeIngredientKey(name))
 
-  // If the recipe is already on the chosen week's plan, its ingredients are on
-  // the list from that; say so rather than letting them be bought twice unnoticed.
-  const plannedDates = useLiveQuery(
-    async () => {
-      const dates = weekDates(week)
-      const meals = await db.plannedMeals.where('date').anyOf(dates).toArray()
-      return meals
-        .filter((meal) => meal.recipeId === recipe.id && meal.kind === 'recipe' && !meal.isLeftover)
-        .map((meal) => meal.date)
-        .sort()
-    },
-    [week, recipe.id],
-    [] as string[],
-  )
-
   const total = recipe.ingredients.length
   const included = total - excluded.size
 
   const toggle = (id: string) => {
-    setExcluded((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    const next = new Set(excluded)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    updateDraft(servings, next)
   }
 
   const add = async () => {
-    if (included === 0) return
+    if (!current || saving || included === 0) return
     setSaving(true)
+    setError('')
     try {
       await addRecipeToGroceryList(week, recipe, {
         servings: scalable ? servings : undefined,
         excludedIngredientIds: [...excluded],
       })
-      clearGroceryDraft(recipe.id)
+      if (readGroceryDraft(recipe.id)?.week === week) clearGroceryDraft(recipe.id)
       const label = week === thisWeek ? "this week's" : "next week's"
-      toast(`Added ${recipe.title} to ${label} grocery list.`, {
+      toast(`${existing ? 'Updated' : 'Added'} ${recipe.title} ${existing ? 'on' : 'to'} ${label} grocery list.`, {
         tone: 'success',
         action: {
           label: 'View list',
-          run: () => navigate(week === thisWeek ? '/grocery' : `/grocery?week=${week}`),
+          run: () => navigate(`/grocery?week=${week}`),
         },
       })
       onClose()
+    } catch {
+      setError('Could not save these groceries. Try again.')
     } finally {
       setSaving(false)
     }
@@ -143,24 +132,24 @@ export function AddToGroceryDialog({
 
   return (
     <Modal
-      open={open}
+      open
       title="Add to grocery list"
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose() }}
       footer={
         <>
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" disabled={saving} onClick={onClose}>
             Cancel
           </button>
           <button
             type="button"
             className="btn btn-primary"
             onClick={() => void add()}
-            disabled={saving || included === 0}
+            disabled={!current || saving || included === 0}
           >
             <ShoppingCart size={17} aria-hidden="true" />
             {saving
-              ? 'Adding…'
-              : `Add ${included} ${included === 1 ? 'ingredient' : 'ingredients'}`}
+              ? 'Saving…'
+              : `${existing ? 'Update' : 'Add'} ${included} ${included === 1 ? 'ingredient' : 'ingredients'}`}
           </button>
         </>
       }
@@ -173,6 +162,7 @@ export function AddToGroceryDialog({
               type="button"
               className="chip chip-button"
               aria-pressed={week === thisWeek}
+              disabled={saving}
               onClick={() => setWeek(thisWeek)}
             >
               This week
@@ -181,6 +171,7 @@ export function AddToGroceryDialog({
               type="button"
               className="chip chip-button"
               aria-pressed={week === nextWeek}
+              disabled={saving}
               onClick={() => setWeek(nextWeek)}
             >
               Next week
@@ -196,9 +187,9 @@ export function AddToGroceryDialog({
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
-                onClick={() => setServings((value) => Math.max(1, value - 1))}
+                onClick={() => updateDraft(Math.max(1, servings - 1), excluded)}
                 aria-label="One fewer serving"
-                disabled={servings <= 1}
+                disabled={!current || saving || servings <= 1}
               >
                 −
               </button>
@@ -206,9 +197,9 @@ export function AddToGroceryDialog({
               <button
                 type="button"
                 className="btn btn-secondary btn-icon"
-                onClick={() => setServings((value) => Math.min(48, value + 1))}
+                onClick={() => updateDraft(Math.min(48, servings + 1), excluded)}
                 aria-label="One more serving"
-                disabled={servings >= 48}
+                disabled={!current || saving || servings >= 48}
               >
                 +
               </button>
@@ -226,11 +217,11 @@ export function AddToGroceryDialog({
       {plannedDates.length ? (
         <p className={styles.plannedNote}>
           Already planned for{' '}
-          {plannedDates.map((date) => dayNameShort(date)).join(', ')} that week — its
-          ingredients are on the list from that. Add anyway if you are cooking it again.
+          {plannedDates.map((date) => dayNameShort(date)).join(', ')} that week. Add ingredients here if you're cooking another batch.
         </p>
       ) : null}
 
+      {error ? <p role="alert" className="text-sm">{error}</p> : null}
       <p className={styles.hint}>
         Untick anything you already have.
         {resumed ? ' Picked up where you left off.' : ''}
@@ -247,6 +238,7 @@ export function AddToGroceryDialog({
                     type="checkbox"
                     className={styles.checkbox}
                     checked={!excluded.has(item.id)}
+                    disabled={!current || saving}
                     onChange={() => toggle(item.id)}
                   />
                   <span className={excluded.has(item.id) ? styles.left : undefined}>

@@ -3,6 +3,7 @@ import { db } from './database'
 import {
   addManualGroceryItem,
   addRecipeToGroceryList,
+  clearCheckedItems,
   copyGroceryItems,
   generateGroceryList,
   getGroceryList,
@@ -15,7 +16,7 @@ import {
 } from './grocery'
 import { addPlannedMeal, getOrCreatePlan } from './plans'
 import { ingredientsFrom, makeRecipe } from '@/test/factories'
-import { parseShoppingQuantity, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { parseShoppingQuantity, remainingGroceryQuantities, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { priceOfItem } from '@/services/pricing'
 
 const WEEK = '2026-08-17'
@@ -256,6 +257,56 @@ describe('shopping from an existing list', () => {
     expect((await getGroceryList(WEEK))?.items).toMatchObject([
       { id: apple.id, checked: false, haveIt: false, quantities: [{ amount: 2 }] },
     ])
+  })
+})
+
+describe('rebuilding after shopping', () => {
+  it('reopens a completed ingredient for just the additional amount after a serving change', async () => {
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 lemons']), servings: 4 })
+    await db.recipes.put(recipe)
+    const initial = await addRecipeToGroceryList(WEEK, recipe)
+    await toggleGroceryItem(WEEK, initial.items[0].id, true)
+    const larger = await addRecipeToGroceryList(WEEK, recipe, { servings: 8 })
+    expect(larger.items[0].checked).toBe(false)
+    expect(shoppingQuantityLabel(larger.items[0])).toBe('2')
+  })
+
+  it('keeps covered quantities after clearing the list and restores the archive if demand drops back', async () => {
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['1 cup stock']), servings: 4 })
+    await db.recipes.put(recipe)
+    const initial = await addRecipeToGroceryList(WEEK, recipe)
+    const id = initial.items[0].id
+    await toggleGroceryItem(WEEK, id, true)
+    await clearCheckedItems(WEEK)
+    expect((await rebuildGroceryList(WEEK))?.items[0]).toMatchObject({ id, archived: true, checked: true })
+    const larger = await addRecipeToGroceryList(WEEK, recipe, { servings: 6 })
+    expect(larger.items[0]).toMatchObject({ id, checked: false })
+    expect(shoppingQuantityLabel(larger.items[0])).toBe('1/2 cup')
+    const checkedAgain = (await toggleGroceryItem(WEEK, id, true))!
+    expect(await restoreGroceryStatus(WEEK, checkedAgain)).toBe(true)
+    expect(shoppingQuantityLabel((await getGroceryList(WEEK))!.items[0])).toBe('1/2 cup')
+    const smaller = await addRecipeToGroceryList(WEEK, recipe)
+    expect(smaller.items[0]).toMatchObject({ id, archived: true, checked: true })
+  })
+
+  it('keeps an explicit shopping amount through a plan edit', async () => {
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 lemons']), servings: 4 })
+    await db.recipes.put(recipe)
+    const initial = await addRecipeToGroceryList(WEEK, recipe)
+    const id = initial.items[0].id
+    await setGroceryItemDetails(WEEK, id, { quantityOverride: [{ amount: 5 }] })
+    await toggleGroceryItem(WEEK, id, true)
+    const larger = await addRecipeToGroceryList(WEEK, recipe, { servings: 8 })
+    expect(larger.items[0].checked).toBe(true)
+    expect(shoppingQuantityLabel(larger.items[0])).toBe('5')
+  })
+
+  it('subtracts compatible units, preserves rounded purchases, and flags quantities it cannot compare', () => {
+    expect(remainingGroceryQuantities([{ amount: 6, unit: 'tsp' }], [{ amount: 1, unit: 'tbsp' }]))
+      .toEqual([{ amount: 3, unit: 'tsp' }])
+    expect(remainingGroceryQuantities([{ amount: 2 }], [{ amount: 1.5 }])).toEqual([])
+    expect(remainingGroceryQuantities([{ amount: 400, unit: 'g' }], [{ amount: 2 }])).toBeNull()
+    expect(remainingGroceryQuantities([{ freeform: 'family pack' }], [{ amount: 2 }])).toBeNull()
   })
 })
 

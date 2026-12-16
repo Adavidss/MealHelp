@@ -116,9 +116,7 @@ describe('a recipe', () => {
     render(<App />)
     const main = await screen.findByRole('main')
 
-    await waitFor(() => {
-      expect(within(main).getAllByRole('heading', { name: recipe.title }).length).toBeGreaterThan(0)
-    })
+    await within(main).findByRole('heading', { name: recipe.title }, { timeout: 5000 })
     // The ingredients are the page: a title with nothing under it is the shape
     // the library bug took.
     expect(within(main).getAllByRole('heading', { name: /ingredients/i }).length).toBeGreaterThan(0)
@@ -130,9 +128,7 @@ describe('a recipe', () => {
     window.location.hash = `#/recipes/${recipe.id}/cook`
     render(<App />)
 
-    await waitFor(() => {
-      expect(screen.getAllByRole('heading', { name: /ingredients/i }).length).toBeGreaterThan(0)
-    })
+    await screen.findByRole('heading', { name: /ingredients/i }, { timeout: 5000 })
     expect(screen.queryByText(/ran into a problem/i)).toBeNull()
   })
 })

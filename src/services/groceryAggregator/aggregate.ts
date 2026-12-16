@@ -13,6 +13,7 @@ import {
   normalizeIngredientKey,
 } from '@/services/ingredientParser'
 import { combineQuantities, scaleAmount } from '@/services/unitConversion'
+import { remainingGroceryQuantities, shoppingQuantityLabel } from './shoppingQuantity'
 import { newId } from '@/utils/id'
 
 /** One cooking session's worth of a recipe. */
@@ -194,20 +195,41 @@ export function sortGroceryItems(
   })
 }
 
+function refreshShoppingStatus(item: GroceryItem, previous: GroceryItem, stamp: string): GroceryItem {
+  if (item.quantityOverride) return item
+
+  const review = previous.quantityReview ?? ((previous.checked || previous.haveIt)
+    ? { covered: previous.quantities, fromPantry: previous.haveIt, wasArchived: previous.archived }
+    : undefined)
+  if (!review) return item
+
+  const oldLabel = shoppingQuantityLabel({ quantities: review.covered })
+  const newLabel = shoppingQuantityLabel({ quantities: item.quantities })
+  const remaining = remainingGroceryQuantities(item.quantities, review.covered)
+  const covered = oldLabel === newLabel || remaining?.length === 0
+  if (covered && !previous.quantityReview) return item
+  if (covered) {
+    return { ...item, checked: true, haveIt: review.fromPantry, archived: review.wasArchived, quantityReview: undefined, updatedAt: stamp }
+  }
+  if (previous.quantityReview) return item
+  return { ...item, checked: false, haveIt: false, archived: undefined, quantityReview: review, updatedAt: stamp }
+}
+
 /**
- * Regenerating a list must not undo an hour of shopping, so anything already
- * ticked off stays ticked, and hand-added items are never dropped.
+ * Carry purchases and check-offs through a rebuild. Reopen a checked item
+ * when new recipe demand exceeds what the shopper already covered.
  */
 export function mergeGroceryLists(
   previous: GroceryItem[],
   next: GroceryItem[],
+  generatedAt?: string,
 ): GroceryItem[] {
   const previousByKey = new Map(previous.map((item) => [item.key, item]))
   const merged = next.map((item) => {
     const old = previousByKey.get(item.key)
     if (!old) return item
     const manualPurchase = old.manualPurchase ?? explicitPurchase(old)
-    return {
+    const mergedItem = {
       ...item,
       ...(manualPurchase ? {
         manual: false,
@@ -220,6 +242,8 @@ export function mergeGroceryLists(
       id: old.id,
       purchaseAddedAt: old.purchaseAddedAt,
       checked: old.checked,
+      archived: old.archived,
+      quantityReview: old.quantityReview,
       haveIt: old.haveIt,
       note: old.note ?? item.note,
       category: old.aisleOverride ?? item.category,
@@ -233,19 +257,21 @@ export function mergeGroceryLists(
       // sync would overwrite the other phone's real ticks with these.
       updatedAt: old.updatedAt,
     }
+    return generatedAt ? refreshShoppingStatus(mergedItem, old, generatedAt) : mergedItem
   })
 
   const nextKeys = new Set(next.map((item) => item.key))
   for (const item of previous) {
     if (nextKeys.has(item.key)) continue
     if (item.manualPurchase) {
-      merged.push({
+      const purchase = {
         ...item,
         ...item.manualPurchase,
         category: item.aisleOverride ?? item.manualPurchase.category,
         manual: true,
         manualPurchase: undefined,
-      })
+      }
+      merged.push(generatedAt ? refreshShoppingStatus(purchase, item, generatedAt) : purchase)
     } else if (item.manual) {
       merged.push(item)
     }

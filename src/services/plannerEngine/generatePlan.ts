@@ -1,4 +1,4 @@
-import type { CookingMethod, DayLoad, MealType, PlanningRequest, Recipe } from '@/models'
+import type { PlannedMeal, CookingMethod, DayLoad, MealType, PlanningRequest, Recipe } from '@/models'
 import { COOKING_METHOD_LABELS, DAY_LOAD_ACTIVE_LIMIT } from '@/models'
 import { dayName } from '@/utils/date'
 import { mealsCovered } from '@/services/recipeMetrics'
@@ -60,6 +60,21 @@ const COOKABILITY: Record<DayLoad, number> = {
   minimal: 0,
 }
 
+export function pinnedSlot(meal: PlannedMeal, library: Recipe[]): GeneratedSlot {
+  const isRecipe = meal.kind === 'recipe' || meal.kind === 'leftover'
+  return {
+    date: meal.date,
+    mealType: meal.mealType,
+    kind: isRecipe ? meal.kind as 'recipe' | 'leftover' : 'custom',
+    recipeId: isRecipe ? meal.recipeId : undefined,
+    recipe: isRecipe ? library.find((recipe) => recipe.id === meal.recipeId) : undefined,
+    customName: meal.customName ?? (meal.kind === 'eating-out' ? 'Eating out' : meal.kind === 'skip' ? 'Skipped' : undefined),
+    servings: meal.servings,
+    reasons: ['Kept from your plan'],
+    locked: true,
+  }
+}
+
 export function generatePlan(options: GenerateOptions): GeneratedPlan {
   const { request, library } = options
   const warnings: string[] = []
@@ -83,7 +98,10 @@ export function generatePlan(options: GenerateOptions): GeneratedPlan {
 
   if (!library.length) {
     return {
-      slots: dates.map((date) => emptySlot(date, request.mealType)),
+      slots: dates.map((date) => {
+        const locked = lockedByDate.get(date)
+        return locked ? pinnedSlot(locked, library) : emptySlot(date, request.mealType)
+      }),
       warnings: ['Your recipe library is empty, so there is nothing to plan yet.'],
       cookSessions: 0,
       leftoverMeals: 0,
@@ -132,21 +150,12 @@ export function generatePlan(options: GenerateOptions): GeneratedPlan {
       if (recipe && locked.kind === 'recipe') {
         usedRecipeIds.add(recipe.id)
         chosenRecipes.push(recipe)
-        const covered = mealsCovered(recipe, perMeal) - 1
+        const covered = mealsCovered({ ...recipe, servings: locked.servings ?? recipe.servings }, perMeal) - 1
         if (covered > 0) {
           pantryOfLeftovers.push({ date, recipe, remaining: covered })
         }
       }
-      slots.push({
-        date,
-        mealType: request.mealType,
-        kind: locked.kind === 'leftover' ? 'leftover' : 'recipe',
-        recipeId: locked.recipeId,
-        recipe,
-        servings: locked.servings,
-        reasons: ['You locked this one'],
-        locked: true,
-      })
+      slots.push(pinnedSlot(locked, library))
       continue
     }
 

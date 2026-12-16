@@ -28,7 +28,8 @@ type Stored = Record<string, GroceryDraft>
 function read(): Stored {
   try {
     const raw = localStorage.getItem(KEY)
-    return raw ? (JSON.parse(raw) as Stored) : {}
+    const parsed: unknown = raw ? JSON.parse(raw) : undefined
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Stored : {}
   } catch {
     return {}
   }
@@ -44,9 +45,10 @@ function write(value: Stored): void {
 
 export function readGroceryDraft(recipeId: string): GroceryDraft | undefined {
   const draft = read()[recipeId]
-  if (!draft) return undefined
-  if (Date.now() - draft.at > KEEP_MS) return undefined
-  return draft
+  if (!draft || typeof draft.week !== 'string' || !Number.isFinite(draft.servings) ||
+    draft.servings < 0 || !Array.isArray(draft.excluded) ||
+    !Number.isFinite(draft.at) || Date.now() - draft.at > KEEP_MS) return undefined
+  return { ...draft, excluded: draft.excluded.filter((id) => typeof id === 'string') }
 }
 
 export function saveGroceryDraft(
@@ -58,7 +60,7 @@ export function saveGroceryDraft(
   write(stored)
 }
 
-/** Added, or cancelled deliberately: either way there is nothing left to resume. */
+/** The draft has been saved to the matching week’s shopping list. */
 export function clearGroceryDraft(recipeId: string): void {
   const stored = read()
   if (!(recipeId in stored)) return

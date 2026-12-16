@@ -20,6 +20,13 @@ export interface GrocerySource {
   date?: string
 }
 
+export interface GroceryQuantityReview {
+  /** The amounts covered when the item was last checked. */
+  covered: GroceryQuantity[]
+  fromPantry?: boolean
+  wasArchived?: boolean
+}
+
 export interface GroceryItem {
   id: string
   /** Normalized identity used for merging: "yellow onion". */
@@ -39,6 +46,10 @@ export interface GroceryItem {
   detailsUpdatedAt?: string
 
   checked: boolean
+  /** A completed purchase hidden with Clear checked items. */
+  archived?: boolean
+  /** Earlier coverage retained when a plan change reopens this item. */
+  quantityReview?: GroceryQuantityReview
 
   /** Added by hand rather than derived from a recipe. */
   manual?: boolean

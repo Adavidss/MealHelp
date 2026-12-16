@@ -532,12 +532,14 @@ export function RecipeDetailPage() {
         onCancel={() => setConfirmDelete(false)}
       />
 
-      <AddToGroceryDialog
-        open={groceryOpen}
-        recipe={recipe}
-        defaultServings={recipe.servings ? Math.max(1, Math.round(recipe.servings * scale)) : undefined}
-        onClose={() => setGroceryOpen(false)}
-      />
+      {groceryOpen ? (
+        <AddToGroceryDialog
+          key={recipe.id}
+          recipe={recipe}
+          defaultServings={recipe.servings ? Math.max(1, Math.round(recipe.servings * scale)) : undefined}
+          onClose={() => setGroceryOpen(false)}
+        />
+      ) : null}
 
       <FinishCookingDialog
         open={cookedOpen}

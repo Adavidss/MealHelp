@@ -17,6 +17,8 @@ export interface PlannerWeek {
   loading: boolean
 }
 
+const EMPTY_MEALS: PlannedMeal[] = []
+
 /**
  * Everything the planner screens need for one week, read live from IndexedDB so
  * a change made in a dialog shows up on the grid behind it without any manual
@@ -31,13 +33,13 @@ export interface PlannerWeek {
 export function usePlannerWeek(weekStart: string): PlannerWeek {
   const dates = useMemo(() => weekDates(weekStart), [weekStart])
 
-  const plan = useLiveQuery(() => getPlanByWeek(weekStart), [weekStart])
-
-  const meals = useLiveQuery(
-    async () => (plan ? db.plannedMeals.where('planId').equals(plan.id).toArray() : []),
-    [plan?.id],
-    [] as PlannedMeal[],
-  )
+  const observed = useLiveQuery(() => db.transaction('r', db.mealPlans, db.plannedMeals, async () => {
+    const plan = await getPlanByWeek(weekStart)
+    const meals = plan ? await db.plannedMeals.where('planId').equals(plan.id).toArray() : EMPTY_MEALS
+    return { weekStart, plan, meals }
+  }), [weekStart])
+  const current = observed?.weekStart === weekStart ? observed : undefined
+  const meals = current?.meals ?? EMPTY_MEALS
 
   const recipes = useLiveQuery(() => db.recipes.toArray(), [], [] as Recipe[])
 
@@ -74,13 +76,11 @@ export function usePlannerWeek(weekStart: string): PlannerWeek {
   return {
     weekStart,
     dates,
-    plan,
-    meals: meals ?? [],
+    plan: current?.plan,
+    meals,
     mealsByDate,
     recipesById,
     leftovers: leftovers ?? [],
-    // `plan` is undefined both while loading and for a week nobody has planned
-    // yet, so the meals query — which always resolves — is what says we are done.
-    loading: meals === undefined,
+    loading: !current,
   }
 }

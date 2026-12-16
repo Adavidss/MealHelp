@@ -9,7 +9,7 @@ import type { PlannedMeal, PrintOptions, Recipe } from '@/models'
 import { MEAL_TYPE_LABELS } from '@/models'
 import { buildAppUrl, describeShare, groceryPayload } from '@/services/shareCodec'
 import { shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
-import { dayName, formatWeekRange, monthDay, startOfWeek, todayISO, weekDates } from '@/utils/date'
+import { dayName, formatWeekRange, isISODate, monthDay, startOfWeek, todayISO, weekDates } from '@/utils/date'
 import { QRCode } from '@/components/common/QRCode'
 import { mealTitle } from '@/features/planner/mealTitle'
 import styles from './PrintPage.module.css'
@@ -25,7 +25,7 @@ export function PrintPage() {
   const { weekStart: weekParam } = useParams<{ weekStart: string }>()
   const { settings, update } = useSettings()
 
-  const weekStart = weekParam ?? startOfWeek(todayISO(), settings.weekStartsOn)
+  const weekStart = isISODate(weekParam) ? weekParam : startOfWeek(todayISO(), settings.weekStartsOn)
   const dates = useMemo(() => weekDates(weekStart), [weekStart])
 
   const [options, setOptions] = useState<PrintOptions>(settings.printOptions)

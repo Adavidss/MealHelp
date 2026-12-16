@@ -96,13 +96,16 @@ export function GroceryItemDetails({ item, onSave, onRemove, onClose }: GroceryI
         </div>
         {item.quantityOverride && !resetQuantity ? (
           <button type="button" className={`btn btn-ghost ${styles.resetQuantity}`} disabled={saving} onClick={() => {
-            setQuantity(shoppingQuantityLabel({ quantities: item.quantities }))
+            setQuantity(shoppingQuantityLabel({ ...item, quantityOverride: null }))
             setResetQuantity(true)
           }}>
             Reset quantity
           </button>
         ) : null}
         {error ? <p role="alert" className="text-sm">{error}</p> : null}
+        {item.quantityReview ? (
+          <p className="text-sm">Previously checked: {shoppingQuantityLabel({ quantities: item.quantityReview.covered }) || 'amount unspecified'}</p>
+        ) : null}
         {item.note ? <p>{item.note}</p> : null}
         {sources.length ? (
           <ul className={styles.sources}>

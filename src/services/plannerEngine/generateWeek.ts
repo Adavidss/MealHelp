@@ -6,7 +6,7 @@ import type {
 import { slotsForDate } from '@/models'
 import { mealsCovered } from '@/services/recipeMetrics'
 import type { ScoringContext } from '@/services/recommendationEngine'
-import { generatePlan, type GeneratedSlot } from './generatePlan'
+import { generatePlan, pinnedSlot, type GeneratedSlot } from './generatePlan'
 
 /**
  * A whole day's worth of planning, not just dinner.
@@ -69,6 +69,12 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
 
   const active = slots.filter((slot) => datesFor(slot).length > 0)
 
+  const locksFor = (slot: MealSlotConfig) => (options.request.lockedMeals ?? []).filter((meal) =>
+    meal.locked && (meal.slotId
+      ? meal.slotId === slot.id
+      : slotsForDate(slots, meal.date).find((candidate) => candidate.type === meal.mealType)?.id === slot.id),
+  )
+
   /*
    * How many meals will be eaten out of the cooking, beyond the cooking slots'
    * own nights. A lunch slot set to "leftovers" is a promise that has to be
@@ -78,7 +84,7 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
    */
   const leftoverDemand = active
     .filter((slot) => slot.fill === 'leftovers')
-    .reduce((total, slot) => total + datesFor(slot).length, 0)
+    .reduce((total, slot) => total + datesFor(slot).filter((date) => !locksFor(slot).some((meal) => meal.date === date)).length, 0)
 
   // ---- Cooking slots ----
   const plans = new Map<string, WeekSlotPlan>()
@@ -90,6 +96,7 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
     const result = generatePlan({
       request: {
         ...options.request,
+        lockedMeals: locksFor(slot),
         dates: slotDates,
         mealType: slot.type,
         mealsNeeded: slotDates.length,
@@ -116,7 +123,7 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
     }
     warnings.push(...result.warnings.filter((warning) => !/^Nothing in your library fit/.test(warning)))
     for (const meal of result.slots) {
-      if (meal.kind === 'recipe' && !meal.unfilled) cookingMeals.push({ meal, perMeal })
+      if (meal.kind === 'recipe' && !meal.unfilled && !meal.locked) cookingMeals.push({ meal, perMeal })
     }
   }
 
@@ -168,11 +175,13 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
     const slotDates = datesFor(slot)
     const perMeal = slot.servings ?? defaultServings
 
+    const fixed = new Map(locksFor(slot).map((meal) => [meal.date, pinnedSlot(meal, library)]))
+
     if (slot.fill === 'routine') {
       const name = slot.routine?.name?.trim()
       plans.set(slot.id, {
         slot,
-        meals: slotDates.map((date) => ({
+        meals: slotDates.map((date) => fixed.get(date) ?? ({
           date,
           mealType: slot.type,
           kind: 'custom' as const,
@@ -190,6 +199,11 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
       const order = slots.findIndex((entry) => entry.id === slot.id)
       const meals: GeneratedSlot[] = []
       for (const date of slotDates) {
+        const pinned = fixed.get(date)
+        if (pinned) {
+          meals.push(pinned)
+          continue
+        }
         /*
          * The most recent cooking that has already happened by the time this
          * meal is eaten, and still has portions spare. "Already happened"
@@ -233,7 +247,7 @@ export function generateWeek(options: GenerateWeekOptions): GeneratedWeek {
     }
 
     // 'open': the user said they would handle it.
-    plans.set(slot.id, { slot, meals: [] })
+    plans.set(slot.id, { slot, meals: slotDates.flatMap((date) => fixed.get(date) ?? []) })
   }
 
   // Back into the order they are eaten, whatever order they were planned in.

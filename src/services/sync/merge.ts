@@ -156,6 +156,8 @@ export function mergeGroceryRecords(
       ...(newerStatus ? {
         checked: match.checked,
         haveIt: match.haveIt,
+        archived: match.archived,
+        quantityReview: match.quantityReview,
         note: match.note,
         updatedAt: match.updatedAt,
       } : {}),

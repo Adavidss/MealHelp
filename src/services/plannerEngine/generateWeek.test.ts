@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { generateWeek } from './generateWeek'
-import type { MealSlotConfig, PlanningRequest } from '@/models'
+import type { MealSlotConfig, PlannedMeal, PlanningRequest } from '@/models'
 import { makeRecipe } from '@/test/factories'
 
 const WEEK = ['2026-08-17', '2026-08-18', '2026-08-19', '2026-08-20', '2026-08-21']
@@ -159,6 +159,27 @@ describe('generateWeek', () => {
     })
     expect(week.plans[0].meals.every((meal) => meal.unfilled)).toBe(true)
     expect(week.warnings.join(' ')).toMatch(/no usual meal/i)
+  })
+
+  it('keeps a legacy pin in its own slot and gives a second slot an independent meal', () => {
+    const lateDinner: MealSlotConfig = { ...dinner, id: 'late-dinner', label: 'Late dinner' }
+    const lunch: MealSlotConfig = { id: 'lunch', label: 'Lunch', type: 'lunch', fill: 'leftovers' }
+    const pinned: PlannedMeal = {
+      id: 'saved-dinner', planId: 'saved-week', date: WEEK[0], mealType: 'dinner',
+      kind: 'recipe', recipeId: 'chili', servings: 3, locked: true,
+      createdAt: '', updatedAt: '',
+    }
+    const week = generateWeek({
+      slots: [lunch, dinner, lateDinner],
+      dates: WEEK.slice(0, 2),
+      request: { ...REQUEST, lockedMeals: [pinned] },
+      library: library(),
+      defaultServings: 4,
+    })
+    const dinners = week.plans.find((plan) => plan.slot.id === dinner.id)!
+    const lateDinners = week.plans.find((plan) => plan.slot.id === lateDinner.id)!
+    expect(dinners.meals[0]).toMatchObject({ recipeId: 'chili', servings: 3, locked: true })
+    expect(lateDinners.meals[0].locked).toBeUndefined()
   })
 
   it('leaves an "up to you" slot alone', () => {

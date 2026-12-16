@@ -1,25 +1,24 @@
 import { db } from './database'
 import { recordDeletion, recordDeletions } from './deletions'
-import type { MealPlan, MealType, PlannedMeal, PlannedMealKind } from '@/models'
+import { slotForMeal, slotsForDate } from '@/models'
+import type { MealPlan, MealSlotConfig, MealType, PlannedMeal, PlannedMealKind } from '@/models'
 import { newId, nowISO } from '@/utils/id'
+import { addDays, daysBetween } from '@/utils/date'
 
 export async function getPlanByWeek(weekStart: string): Promise<MealPlan | undefined> {
   return db.mealPlans.where('weekStart').equals(weekStart).first()
 }
 
-/** A week exists as soon as you look at it; planning into it is the same act. */
+/** Creates the week's row when the first meal is saved. */
 export async function getOrCreatePlan(weekStart: string): Promise<MealPlan> {
-  const existing = await getPlanByWeek(weekStart)
-  if (existing) return existing
-  const now = nowISO()
-  const plan: MealPlan = {
-    id: newId('plan'),
-    weekStart,
-    createdAt: now,
-    updatedAt: now,
-  }
-  await db.mealPlans.put(plan)
-  return plan
+  return db.transaction('rw', db.mealPlans, async () => {
+    const existing = await getPlanByWeek(weekStart)
+    if (existing) return existing
+    const now = nowISO()
+    const plan: MealPlan = { id: newId('plan'), weekStart, createdAt: now, updatedAt: now }
+    await db.mealPlans.put(plan)
+    return plan
+  })
 }
 
 export async function listPlans(): Promise<MealPlan[]> {
@@ -59,51 +58,47 @@ export interface PlannedMealInput {
 }
 
 export async function addPlannedMeal(input: PlannedMealInput): Promise<PlannedMeal> {
-  const now = nowISO()
-  const meal: PlannedMeal = {
-    id: newId('pm'),
-    ...input,
-    isLeftover: input.isLeftover ?? input.kind === 'leftover',
-    createdAt: now,
-    updatedAt: now,
-  }
-  await db.plannedMeals.put(meal)
-  await touchPlan(input.planId)
-  return meal
+  return db.transaction('rw', db.plannedMeals, db.mealPlans, async () => {
+    const now = nowISO()
+    const meal: PlannedMeal = {
+      id: newId('pm'),
+      ...input,
+      isLeftover: input.isLeftover ?? input.kind === 'leftover',
+      createdAt: now,
+      updatedAt: now,
+    }
+    await db.plannedMeals.put(meal)
+    await touchPlan(input.planId)
+    return meal
+  })
 }
 
 export async function updatePlannedMeal(
   id: string,
   patch: Partial<PlannedMeal>,
 ): Promise<void> {
-  const existing = await db.plannedMeals.get(id)
-  if (!existing) return
-  await db.plannedMeals.put({ ...existing, ...patch, id, updatedAt: nowISO() })
-  await touchPlan(existing.planId)
+  await db.transaction('rw', db.plannedMeals, db.mealPlans, async () => {
+    const existing = await db.plannedMeals.get(id)
+    if (!existing) return
+    await db.plannedMeals.put({ ...existing, ...patch, id, updatedAt: nowISO() })
+    await touchPlan(existing.planId)
+  })
 }
 
 export async function deletePlannedMeal(id: string): Promise<void> {
-  const existing = await db.plannedMeals.get(id)
-  await db.plannedMeals.delete(id)
-  await recordDeletion('plannedMeals', id)
-  // A leftover night whose source is gone is a night with nothing to eat.
-  if (existing) {
-    const dependents = await db.plannedMeals
-      .where('planId')
-      .equals(existing.planId)
-      .filter((meal) => meal.sourcePlannedMealId === id)
-      .toArray()
-    await Promise.all(
-      dependents.map((meal) =>
-        db.plannedMeals.put({
-          ...meal,
-          sourcePlannedMealId: undefined,
-          updatedAt: nowISO(),
-        }),
-      ),
-    )
+  await db.transaction('rw', db.plannedMeals, db.mealPlans, db.deletions, async () => {
+    const existing = await db.plannedMeals.get(id)
+    if (!existing) return
+    await db.plannedMeals.delete(id)
+    await recordDeletion('plannedMeals', id)
+    const dependents = await db.plannedMeals.where('planId').equals(existing.planId)
+      .filter((meal) => meal.sourcePlannedMealId === id).toArray()
+    const updatedAt = nowISO()
+    await db.plannedMeals.bulkPut(dependents.map((meal) => ({
+      ...meal, sourcePlannedMealId: undefined, updatedAt,
+    })))
     await touchPlan(existing.planId)
-  }
+  })
 }
 
 export async function movePlannedMeal(
@@ -122,95 +117,126 @@ export async function movePlannedMeal(
 }
 
 export async function duplicatePlannedMeal(id: string): Promise<void> {
-  const existing = await db.plannedMeals.get(id)
-  if (!existing) return
-  const now = nowISO()
-  await db.plannedMeals.put({
-    ...existing,
-    id: newId('pm'),
-    locked: false,
-    createdAt: now,
-    updatedAt: now,
+  await db.transaction('rw', db.plannedMeals, db.mealPlans, async () => {
+    const existing = await db.plannedMeals.get(id)
+    if (!existing) return
+    const now = nowISO()
+    await db.plannedMeals.put({
+      ...existing,
+      id: newId('pm'),
+      locked: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+    await touchPlan(existing.planId)
   })
-  await touchPlan(existing.planId)
 }
 
-/**
- * Commits an accepted plan. Locked meals are kept exactly as they are, so
- * accepting a regenerated week never overwrites something the user pinned.
- */
+function sameSlot(left: PlannedMealInput, right: PlannedMealInput, slots?: MealSlotConfig[]): boolean {
+  if (left.date !== right.date) return false
+  const today = slots ? slotsForDate(slots, left.date) : []
+  const leftId = left.slotId ?? slotForMeal(today, left)?.id
+  const rightId = right.slotId ?? slotForMeal(today, right)?.id
+  return leftId && rightId ? leftId === rightId : left.mealType === right.mealType
+}
+
+/** A pinned leftover also protects the meal it draws from. */
+export function protectedPlanMeals(meals: PlannedMeal[]): PlannedMeal[] {
+  const sources = new Set(meals.filter((meal) => meal.locked).map((meal) => meal.sourcePlannedMealId))
+  return meals.filter((meal) => meal.locked || sources.has(meal.id))
+}
+
+/** Commits the chosen days and slots while keeping pinned meals and their sources. */
 export async function replacePlanMeals(
   planId: string,
   meals: PlannedMealInput[],
-  options: { mealType?: MealType; slotIds?: string[]; dates?: string[] } = {},
+  options: { mealType?: MealType; slotIds?: string[]; dates?: string[]; slots?: MealSlotConfig[]; legacyMealTypes?: MealType[] } = {},
 ): Promise<void> {
-  const existing = await listPlannedMeals(planId)
-  const doomed = existing.filter((meal) => {
-    if (options.mealType && meal.mealType !== options.mealType) return false
-    /*
-     * Two slots can share a meal type — two breakfasts, or a lunch and a
-     * post-gym snack — so a regenerated week clears by slot. A meal saved
-     * before slots existed has no slotId and is matched by its type, which is
-     * what the mealType filter above is still for.
-     */
-    if (options.slotIds && meal.slotId && !options.slotIds.includes(meal.slotId)) return false
-    if (options.dates && !options.dates.includes(meal.date)) return false
-    return true
-  })
-
   await db.transaction('rw', db.plannedMeals, db.mealPlans, db.deletions, async () => {
-    await db.plannedMeals.bulkDelete(doomed.map((meal) => meal.id))
-    await recordDeletions('plannedMeals', doomed.map((meal) => meal.id))
+    const existing = await listPlannedMeals(planId)
+    const protectedMeals = protectedPlanMeals(existing)
+    const doomed = existing.filter((meal) => {
+      if (protectedMeals.includes(meal)) return false
+      if (options.mealType && meal.mealType !== options.mealType) return false
+      const slotId = meal.slotId ?? (options.slots && slotForMeal(slotsForDate(options.slots, meal.date), meal)?.id)
+      if (options.slotIds && slotId && !options.slotIds.includes(slotId)) return false
+      if (!slotId && options.legacyMealTypes && !options.legacyMealTypes.includes(meal.mealType)) return false
+      return !options.dates || options.dates.includes(meal.date)
+    })
+    const doomedIds = new Set(doomed.map((meal) => meal.id))
+    const additions = meals.filter((meal) => !protectedMeals.some((locked) => sameSlot(meal, locked, options.slots)))
     const now = nowISO()
-    await db.plannedMeals.bulkPut(
-      meals.map((meal) => ({
-        id: newId('pm'),
-        ...meal,
-        isLeftover: meal.isLeftover ?? meal.kind === 'leftover',
-        createdAt: now,
-        updatedAt: now,
-      })),
-    )
+
+    await db.plannedMeals.bulkDelete([...doomedIds])
+    await recordDeletions('plannedMeals', [...doomedIds])
+    await db.plannedMeals.bulkPut(existing.filter((meal) =>
+      !doomedIds.has(meal.id) && meal.sourcePlannedMealId && doomedIds.has(meal.sourcePlannedMealId),
+    ).map((meal) => ({ ...meal, sourcePlannedMealId: undefined, updatedAt: now })))
+    await db.plannedMeals.bulkPut(additions.map((meal) => ({
+      id: newId('pm'),
+      ...meal,
+      isLeftover: meal.isLeftover ?? meal.kind === 'leftover',
+      createdAt: now,
+      updatedAt: now,
+    })))
     const plan = await db.mealPlans.get(planId)
-    if (plan) {
-      await db.mealPlans.put({ ...plan, acceptedAt: now, updatedAt: now })
-    }
+    if (plan) await db.mealPlans.put({ ...plan, acceptedAt: now, updatedAt: now })
   })
 }
 
-/** "Copy previous week" — the same meals, moved forward, history reset. */
-export async function copyWeek(
-  fromWeekStart: string,
-  toWeekStart: string,
-): Promise<number> {
-  const source = await getPlanByWeek(fromWeekStart)
-  if (!source) return 0
-  const meals = await listPlannedMeals(source.id)
-  if (!meals.length) return 0
+/** Copies into empty slots, keeping one-time fridge leftovers out of future weeks. */
+export async function copyWeek(fromWeekStart: string, toWeekStart: string, slots?: MealSlotConfig[]): Promise<number> {
+  if (fromWeekStart === toWeekStart) return 0
+  return db.transaction('rw', db.mealPlans, db.plannedMeals, async () => {
+    const source = await getPlanByWeek(fromWeekStart)
+    if (!source) return 0
+    const meals = await listPlannedMeals(source.id)
+    if (!meals.length) return 0
 
-  const target = await getOrCreatePlan(toWeekStart)
-  const offsetDays = Math.round(
-    (new Date(toWeekStart).getTime() - new Date(fromWeekStart).getTime()) / 86_400_000,
-  )
-  const now = nowISO()
+    const target = await getOrCreatePlan(toWeekStart)
+    const existing = await listPlannedMeals(target.id)
+    const offset = daysBetween(fromWeekStart, toWeekStart)
+    const now = nowISO()
+    const links = new Map<string, string>()
+    const candidates: PlannedMeal[] = []
 
-  const copies: PlannedMeal[] = meals.map((meal) => {
-    const date = new Date(meal.date)
-    date.setDate(date.getDate() + offsetDays)
-    return {
-      ...meal,
-      id: newId('pm'),
-      planId: target.id,
-      date: date.toISOString().slice(0, 10),
-      locked: false,
-      sourceCookEventId: undefined,
-      createdAt: now,
-      updatedAt: now,
+    for (const meal of meals) {
+      if (meal.kind === 'leftover' && meal.sourceCookEventId) continue
+      const copy: PlannedMeal = {
+        ...meal,
+        id: newId('pm'),
+        planId: target.id,
+        date: addDays(meal.date, offset),
+        locked: false,
+        sourceCookEventId: undefined,
+        createdAt: now,
+        updatedAt: now,
+      }
+      const match = existing.find((entry) => sameSlot(copy, entry, slots))
+      if (!match) candidates.push(copy)
+      if (meal.kind === 'recipe' && (!match || (match.kind === 'recipe' &&
+        match.recipeId === meal.recipeId && (match.servings ?? 0) >= (meal.servings ?? 0)))) {
+        links.set(meal.id, match?.id ?? copy.id)
+      }
     }
-  })
 
-  await db.plannedMeals.bulkPut(copies)
-  return copies.length
+    const copies = candidates.flatMap((meal) => {
+      if (meal.kind !== 'leftover') return [meal]
+      if (!meal.sourcePlannedMealId) {
+        const hasCook = [...existing, ...candidates].some((entry) =>
+          entry.kind === 'recipe' && entry.recipeId === meal.recipeId && entry.date < meal.date)
+        return hasCook ? [meal] : []
+      }
+      const sourceId = links.get(meal.sourcePlannedMealId)
+      return sourceId ? [{ ...meal, sourcePlannedMealId: sourceId }] : []
+    })
+
+    if (copies.length) {
+      await db.plannedMeals.bulkPut(copies)
+      await touchPlan(target.id)
+    }
+    return copies.length
+  })
 }
 
 async function touchPlan(planId: string): Promise<void> {

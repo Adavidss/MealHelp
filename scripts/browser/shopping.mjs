@@ -4,6 +4,7 @@ import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
+import { deflateSync, strToU8 } from 'fflate'
 import { fileURLToPath } from 'node:url'
 import { openChrome, waitFor } from './chrome.mjs'
 import { fixture, recipe, week } from './shopping-fixture.mjs'
@@ -17,6 +18,7 @@ const candidate = join(scratch, 'candidate')
 let release = join(baseline, 'dist')
 let server
 let chrome
+let recipeBeforeBackup
 
 const mimeTypes = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
@@ -138,8 +140,9 @@ async function upgradeFromBaseline(base) {
 
   release = candidate
   await chrome.evaluate('navigator.serviceWorker.ready.then(reg => reg.update()).then(() => true)')
+  await chrome.evaluate('window.beforeShoppingUpdate = true')
   await chrome.click(button('Refresh'))
-  await chrome.wait(selector('input[aria-label="Add a grocery item"]'))
+  await chrome.wait(`!window.beforeShoppingUpdate && (${selector('input[aria-label="Add a grocery item"]')})`)
   await chrome.wait(status('List complete!'))
   assert.deepEqual(await readTable('recipes'), savedBefore)
   await chrome.click(button('Done (1)'))
@@ -206,6 +209,162 @@ async function shop() {
   process.stdout.write('50-item trip passed plan rebuild, find, quick add, quantity edit, aisle jump, touch check-off, and undo.\n')
 }
 
+async function openGroceriesFromPlan() {
+  await chrome.evaluate(`location.hash = '#/plan/${week}'`)
+  await chrome.wait(status(recipe.title))
+  await chrome.click(button('Grocery list'))
+  await chrome.wait(`location.hash === '#/grocery?week=${week}'`)
+}
+
+async function checkQuantityReview() {
+  await chrome.click(row('Butter'))
+  await chrome.wait(status('50 left'))
+  const done = button('Done (2)')
+  if (!(await chrome.evaluate(`Boolean(${button('Clear checked items')})`))) {
+    await chrome.click(done)
+  }
+  await chrome.click(button('Clear checked items'))
+  await chrome.wait(`!Boolean(${row('Butter')})`)
+  await chrome.click(button('Undo'))
+  await chrome.wait(done)
+  await chrome.click(button('Clear checked items'))
+  await chrome.wait(`!Boolean(${row('Butter')}) && !Boolean(${row('Tea bags')})`)
+  await openGroceriesFromPlan()
+  await chrome.wait(status('50 left'))
+  assert.equal(await chrome.evaluate(`Boolean(${row('Butter')})`), false)
+
+  await chrome.evaluate(`location.hash = '#/plan/${week}'`)
+  await chrome.click(`[...document.querySelectorAll('main [draggable="true"] button')].find(
+    (candidate) => candidate.textContent.includes(${JSON.stringify(recipe.title)})
+  )`)
+  const servings = selector('dialog[open] #servings')
+  await chrome.fill(servings, '8')
+  await waitFor(async () => (await readTable('plannedMeals')).find((meal) => meal.id === 'test-dinner')?.servings === 8,
+    'the updated servings on the planned recipe')
+  await chrome.wait(`(${servings})?.value === '8'`)
+  await chrome.click(button('Close'))
+  await chrome.click(button('Grocery list'))
+  await chrome.wait(`location.hash === '#/grocery?week=${week}'`)
+  await chrome.wait(status('51 left'))
+  await chrome.wait(`(${row('Butter')})?.textContent.includes('More needed')`)
+  await chrome.wait(`(${row('Butter')})?.textContent.includes('2')`)
+  await chrome.wait(`(${row('Lemons')})?.textContent.includes('4')`)
+  process.stdout.write('Planner selected the right week, archived purchases stayed covered, and only the increased amount reopened.\n')
+}
+
+async function checkSharedTrip() {
+  const sharedWeek = '2026-12-28'
+  const wire = { version: 1, type: 'grocery', data: { w: sharedWeek, i: [
+    ['Pears', '2', 'Produce', 0],
+    ['Seltzer', '6 cans', 'Beverages', 0],
+  ] } }
+  const route = (data) => '#/share/grocery/' + Buffer.from(deflateSync(strToU8(JSON.stringify(data)))).toString('base64url')
+  await chrome.evaluate(`location.hash = ${JSON.stringify(route(wire))}`)
+  await chrome.click(row('Pears'))
+  await reload()
+  await chrome.wait(`(${row('Pears')})?.querySelector('input').checked`)
+  await chrome.click(button('Copy items still to buy'))
+  await chrome.click(button('View list'))
+  await chrome.wait(`location.hash === '#/grocery?week=${sharedWeek}'`)
+  await chrome.wait(row('Seltzer'))
+  assert.deepEqual((await readTable('groceryLists')).find((list) => list.weekStart === sharedWeek)?.items.map((item) => item.name), ['Seltzer'])
+  await chrome.evaluate(`location.hash = ${JSON.stringify(route({ ...wire, data: { w: sharedWeek, i: [['Broken']] } }))}`)
+  await chrome.wait(status('This link could not be read'))
+  process.stdout.write('Shared check-offs survived refresh, and copying kept the original week and unchecked items.\n')
+}
+
+async function checkRecipeGroceries() {
+  const recipeRoute = `#/recipes/${recipe.id}`
+  await chrome.evaluate(`location.hash = ${JSON.stringify(recipeRoute)}`)
+  await chrome.click(button('Grocery list'))
+  await chrome.click(button('Next week'))
+  await chrome.click(button('One more serving'))
+  const lemons = `[...document.querySelectorAll('dialog[open] label')].find(label => label.textContent.includes('Lemons'))`
+  await chrome.click(lemons)
+  await chrome.click(button('Cancel'))
+  await chrome.click(button('Grocery list'))
+  await chrome.wait(`(${lemons})?.querySelector('input:enabled')?.checked === false`)
+  await chrome.click(button('Add 49 ingredients'))
+  await chrome.click(button('View list'))
+  await chrome.wait(status('49 left'))
+  const nextWeekList = (await readTable('groceryLists')).find((list) => list.extras?.some((entry) => entry.recipeId === recipe.id))
+  assert.equal(nextWeekList?.extras[0].servings, 5)
+  assert.deepEqual(nextWeekList?.extras[0].excludedIngredientIds, ['test-Lemons'])
+  assert.equal(await chrome.evaluate('location.hash'), `#/grocery?week=${nextWeekList.weekStart}`)
+  await chrome.evaluate(`location.hash = ${JSON.stringify(recipeRoute)}`)
+  await chrome.click(button('Grocery list'))
+  await chrome.click(button('Next week'))
+  await chrome.wait(button('Update 49 ingredients'))
+  await chrome.wait(`(${lemons})?.querySelector('input:enabled')?.checked === false`)
+  await chrome.click(button('Cancel'))
+  process.stdout.write('Recipe-to-groceries kept the selected week, servings, and exclusions through cancel, save, and reopen.\n')
+}
+
+async function checkPinnedPreview() {
+  const plannedWeek = '2026-11-30'
+  const pins = {
+    id: 'test-locked-dinner', planId: 'test-locked-plan', date: plannedWeek,
+    mealType: 'dinner', kind: 'recipe', recipeId: recipe.id, servings: 3,
+    locked: true, notes: 'Pinned from the previous plan', createdAt: fixture.exportedAt, updatedAt: fixture.exportedAt,
+  }
+  await chrome.evaluate("location.hash = '#/settings'")
+  await importBackup({
+    ...fixture,
+    data: {
+      mealPlans: [{ id: pins.planId, weekStart: plannedWeek, createdAt: fixture.exportedAt, updatedAt: fixture.exportedAt }],
+      plannedMeals: [pins],
+    },
+  })
+  await chrome.evaluate(`location.hash = '#/plan-week?week=${plannedWeek}&quick=1'`)
+  await chrome.wait(status('Kept from your plan'))
+  await chrome.click(button('Accept plan'))
+  await chrome.wait(`location.hash === '#/plan/${plannedWeek}'`)
+  assert.deepEqual((await readTable('plannedMeals')).find((meal) => meal.id === pins.id), pins)
+  const recipes = await readTable('recipes')
+  assert.equal(recipes.length, 1)
+  const { timesPlanned, lastPlannedAt, updatedAt, ...content } = recipes[0]
+  assert.deepEqual({ ...content, updatedAt: recipe.updatedAt }, recipe)
+  recipeBeforeBackup = recipes
+  process.stdout.write('Quick planning preview and acceptance preserved a pinned meal’s identity, servings, and notes.\n')
+}
+
+async function checkNarrowLayout() {
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 320, height: 700, deviceScaleFactor: 1, mobile: true,
+  })
+  await chrome.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }],
+  })
+  await chrome.evaluate("location.hash = '#/settings'")
+  await chrome.click(button('Dark'))
+  await chrome.wait("document.documentElement.dataset.scheme === 'dark'")
+  await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
+  await chrome.wait(status('51 left'))
+  await chrome.evaluate("document.documentElement.style.fontSize = '125%'")
+  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 320)
+  await chrome.click(button('List tools'))
+  await chrome.click(button('Share list'))
+  await chrome.evaluate(`Object.defineProperty(navigator, 'clipboard', {
+    configurable: true, value: { writeText: () => Promise.reject(new DOMException('Unavailable', 'NotAllowedError')) },
+  })`)
+  await chrome.click(button('Copy link'))
+  const text = selector('dialog[open] textarea[aria-label="Shopping text to copy"]')
+  await chrome.wait(`(${text})?.value.includes('#/share/grocery/')`)
+  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 320)
+  await chrome.wait(`(${text}).selectionStart === 0 && (${text}).selectionEnd === (${text}).value.length`)
+  assert.ok(await chrome.evaluate(`[...document.querySelectorAll('dialog[open] button, dialog[open] textarea')]
+    .filter((control) => control.getClientRects().length)
+    .every((control) => control.getBoundingClientRect().right <= 320)`))
+  if (artifactDir) await chrome.screenshot(join(artifactDir, 'share-320-preview.png'))
+  await chrome.click(button('Close'))
+  await chrome.evaluate("delete navigator.clipboard; document.documentElement.style.removeProperty('font-size')")
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+  })
+  await chrome.send('Emulation.setEmulatedMedia', { features: [] })
+  process.stdout.write('320px with larger text and dark appearance passed; unavailable clipboard exposed a selectable link.\n')
+}
+
 const price = { key: 'milk', price: 3.49, unit: 'each', updatedAt: '2026-12-07T12:00:00.000Z' }
 
 async function mergeOlderBackup() {
@@ -225,11 +384,11 @@ async function mergeOlderBackup() {
       }],
     },
   })
-  assert.deepEqual(await readTable('recipes'), [recipe])
+  assert.deepEqual(await readTable('recipes'), recipeBeforeBackup)
   assert.deepEqual(await readTable('priceBook'), [price])
   await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
   await chrome.wait(status('52 left'))
-  assert.equal((await readTable('groceryLists')).length, 1)
+  assert.equal((await readTable('groceryLists')).filter((list) => list.weekStart === week).length, 1)
   await chrome.wait(row('Crispbread'))
   process.stdout.write('Merging an older backup restored the custom price and kept the current recipe.\n')
 }
@@ -247,9 +406,9 @@ async function checkOffline() {
   await chrome.wait(status('51 left'))
   await reload()
   await chrome.wait(status('51 left'))
-  await chrome.click(button('Done (2)'))
+  await chrome.click(button('Done (1)'))
   await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
-  assert.deepEqual(await readTable('recipes'), [recipe])
+  assert.deepEqual(await readTable('recipes'), recipeBeforeBackup)
   await chrome.evaluate("location.hash = '#/settings'")
   const downloads = join(scratch, 'downloads')
   await mkdir(downloads)
@@ -259,10 +418,10 @@ async function checkOffline() {
     const name = (await readdir(downloads)).find((file) => file.endsWith('.json'))
     return name && JSON.parse(await readFile(join(downloads, name), 'utf8'))
   }, 'the exported offline backup')
-  assert.deepEqual(backup.data.recipes, [recipe])
+  assert.deepEqual(backup.data.recipes, recipeBeforeBackup)
   assert.deepEqual(backup.data.priceBook, [price])
-  assert.ok(backup.data.groceryLists[0].items.some((item) => item.name === 'Lemons' && item.checked))
-  process.stdout.write('Offline reload and check-off passed. The saved recipe still matches the original.\n')
+  assert.ok(backup.data.groceryLists.find((list) => list.weekStart === week).items.some((item) => item.name === 'Lemons' && item.checked))
+  process.stdout.write('Offline reload and check-off passed. The saved recipe data survived merge and offline export.\n')
 }
 
 try {
@@ -277,6 +436,11 @@ try {
   await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   await upgradeFromBaseline(base)
   await shop()
+  await checkQuantityReview()
+  await checkRecipeGroceries()
+  await checkSharedTrip()
+  await checkPinnedPreview()
+  await checkNarrowLayout()
   await mergeOlderBackup()
   await checkOffline()
   assert.deepEqual(chrome.exceptions, [])
