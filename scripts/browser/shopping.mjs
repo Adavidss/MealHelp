@@ -454,6 +454,10 @@ async function mergeOlderBackup() {
 }
 
 async function checkOffline() {
+  const frozen = row('Frozen peas')
+  await chrome.wait(frozen)
+  await chrome.evaluate(`(${frozen}).scrollIntoView({ block: 'center' })`)
+  assert.ok(await chrome.evaluate('window.scrollY > 500'))
   await chrome.send('Network.enable')
   await chrome.send('Network.emulateNetworkConditions', {
     offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
@@ -461,6 +465,12 @@ async function checkOffline() {
   await chrome.wait('navigator.onLine === false')
   await reload()
   await chrome.wait(status('52 left'))
+  await chrome.wait(`(() => {
+    const label = (${frozen})
+    if (!label) return false
+    const { left, top, height } = label.getBoundingClientRect()
+    return label.contains(document.elementFromPoint(left + 26, top + height / 2))
+  })()`)
   await chrome.wait(`(${row('Lemons')})?.textContent.includes('4')`)
   await chrome.click(row('Lemons'))
   await chrome.wait(status('51 left'))
@@ -484,7 +494,7 @@ async function checkOffline() {
   assert.deepEqual(backup.data.recipes, recipeBeforeBackup)
   assert.deepEqual(backup.data.priceBook, [price])
   assert.ok(backup.data.groceryLists.find((list) => list.weekStart === week).items.some((item) => item.name === 'Lemons' && item.checked))
-  process.stdout.write('Offline reload and check-off passed. The saved recipe data survived merge and offline export.\n')
+  process.stdout.write('Offline reload kept the active aisle in view and check-off still worked. The saved recipe data survived merge and offline export.\n')
 }
 
 async function checkSimpleNavigation() {

@@ -34,6 +34,7 @@ import { ShareGroceryDialog } from '@/features/sharing/ShareGroceryDialog'
 import { CostPanel } from './CostPanel'
 import { GroceryItemDetails } from './GroceryItemDetails'
 import { SurpriseSheet } from '@/features/discover/SurpriseSheet'
+import { useShoppingPosition } from './useShoppingPosition'
 import styles from './GroceryPage.module.css'
 
 export function GroceryPage() {
@@ -119,6 +120,8 @@ export function GroceryPage() {
   const total = activeItems.length
   const remaining = activeItems.filter((item) => !item.checked && !item.haveIt).length
   const allArchived = Boolean(list?.items.length && !total)
+
+  useShoppingPosition(weekStart, tab === 'list' && Boolean(list), pageRef, toolbarRef)
 
   const selectedItem = detail?.week === weekStart
     ? list?.items.find((item) => item.id === detail.id)
@@ -451,7 +454,7 @@ export function GroceryPage() {
       ) : null}
 
       {grouped.map(([category, categoryItems], index) => (
-        <section key={category} className="print-block">
+        <section key={category} className="print-block" data-shopping-aisle={category}>
           <h2 id={`${aisleId}-${index}`} tabIndex={-1} className={styles.categoryTitle}>
             {category}
           </h2>
@@ -652,7 +655,7 @@ function GroceryRow({
   const done = Boolean(item.checked || item.haveIt)
   const quantity = shoppingQuantityLabel(item)
   return (
-    <li className={styles.row}>
+    <li className={styles.row} data-shopping-item={item.id}>
       <label className={styles.check}>
         <input
           id={checkboxId}
