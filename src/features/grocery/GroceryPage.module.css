@@ -286,6 +286,13 @@
   color: var(--sage-ink);
 }
 
+.progress strong {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  gap: var(--space-1);
+}
+
 .progress progress {
   display: block;
   width: min(128px, 100%);

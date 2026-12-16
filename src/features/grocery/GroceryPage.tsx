@@ -24,6 +24,7 @@ import { matchByIngredients } from '@/services/recommendationEngine'
 import { isArchivedGroceryItem, remainingGroceryQuantities, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
 import { EmptyState } from '@/components/common/EmptyState'
+import { uiArtwork } from '@/components/common/uiArtwork'
 import { Modal } from '@/components/common/Modal'
 import { useToast } from '@/components/common/Toast'
 import { useSectionTab } from '@/app/useSectionTab'
@@ -376,7 +377,14 @@ export function GroceryPage() {
           <div className={styles.shoppingBar}>
             {total ? (
               <div className={styles.progress}>
-                <strong>{remaining ? `${remaining} left` : 'List complete!'}</strong>
+                <strong>
+                  {remaining ? `${remaining} left` : (
+                    <>
+                      <img src={uiArtwork.complete} alt="" width={20} height={20} />
+                      List complete!
+                    </>
+                  )}
+                </strong>
                 <progress max={total} value={total - remaining} aria-label="Items completed" />
               </div>
             ) : null}
@@ -414,6 +422,7 @@ export function GroceryPage() {
       {observedList === null || (list && !total) ? (
         <EmptyState
           title={allArchived ? 'All caught up' : 'No list yet'}
+          illustration={allArchived ? uiArtwork.complete : uiArtwork.shop}
           description={allArchived ? 'You’ve cleared the checked items for this week.' : 'Add an item or build the list from your meal plan.'}
         >
           <button type="button" className="btn btn-primary" disabled={rebuilding} onClick={() => void regenerate()}>

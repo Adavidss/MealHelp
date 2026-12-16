@@ -384,6 +384,11 @@
   color: var(--ink-soft);
 }
 
+.empty-illustration {
+  display: block;
+  margin: 0 auto var(--space-3);
+}
+
 .empty-title {
   font-family: var(--font-serif);
   font-size: 1.2rem;

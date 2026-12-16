@@ -70,7 +70,7 @@ export default defineConfig({
         // The starter photographs are deliberately *not* in here: nearly a
         // megabyte of pictures for recipes many people delete does not belong
         // in an install. They are cached the first time they are seen instead.
-        globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'recipe-covers/*.webp'],
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}', 'ui-art/*.webp'],
         cleanupOutdatedCaches: true,
         navigateFallback: `${BASE}index.html`,
         runtimeCaching: [

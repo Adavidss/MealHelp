@@ -881,34 +881,30 @@ grocery delivery, restaurant discovery, and a chatbot.
 
 Personal project. Recipes shipped with the app were written for it.
 
-### Recipe cover illustrations
+### Interface artwork
 
-Open a recipe’s **More actions → Add a recipe cover**, then choose an
-illustration or upload an image. **Make a custom illustration** gives you a
-prompt based on the recipe title and ingredients. Paste it into an image
-generator and upload the result. MealHelp generates the prompt on your device.
-Bundled covers work offline after the app has loaded.
+The Today shortcuts for Plan and Shop, the empty shopping list, and the
+shopping completion stamp use decorative transparent WebP images from
+`public/ui-art/`. Labels and controls work independently of the images.
+The assets are cached for offline use.
 
-The five illustrations in `public/recipe-covers/` were made with Codex’s
-built-in image generation and optimized to 720 × 540 WebP. The same prompt
-was used with a different subject and palette for each cover.
+I generated these with Codex’s built-in image generation. Each icon used the
+same art direction with a different subject.
 
 ```text
-Use case: stylized-concept. Asset type: optional cover illustration for a recipe card in MealHelp, a simple weekly meal planner. Subject: {subject} Style: contemporary cookbook editorial illustration, painted dry gouache and colored pencil on fine cream paper, recognizably hand-painted and clearly an illustration, clean silhouettes, subtle natural grain.
-Composition: landscape crop around 4:3, centered single dish with full vessel visible, generous clean margin keeping subject within central two-thirds for small mobile thumb and wide crop.
-Quiet warm cream paper backdrop, subtle ground shadow.
-Palette: {palette} against ivory; restrained, sophisticated, no gradients or glossy 3D.
-No text, logos, borders, watermark, hands or loose props.
-Highest priority: clean legibility at 64 pixels and an appetizing but illustrative appearance.
+Use case: stylized-concept.
+Asset type: small decorative UI pictogram for MealHelp's mobile meal-planning interface, rendered as a transparent raster cutout.
+Subject: {subject}
+Art direction: late 1990s to early 2000s friendly desktop application icon, updated with restrained 2020s colors and silhouette-led accessibility. Warm enamel and matte plastic, subtle edge bevel, tidy thick navy contour and only the faintest dimensional highlights. Design for deep charcoal or near-white backgrounds.
+Square canvas with the centered object filling about 84% of it.
+Genuine alpha transparency, isolated single object, no backdrop, no tile or frame, no external shadow, no glow, no decorative sparkles, no texture noise, no words, no letters, no watermark.
 ```
 
-| File | Subject | Palette |
-| --- | --- | --- |
-| `soup.webp` | A deep ivory soup bowl of rustic tomato and red lentil soup, with a few sage-green herb flecks. | muted rust and soft olive |
-| `pasta.webp` | A shallow cream plate of loosely twirled wide ribbon pasta with a little Parmesan and basil. | olive, cream and warm golden ochre |
-| `tray.webp` | A small enamel sheet pan of roasted vegetables and a golden roast, viewed from straight above. | paprika, carrot, sage and light pewter |
-| `greens.webp` | A broad off-white bowl with crisp leafy greens, sliced cucumber, beans and a few vibrant radish slices. | olive green, cream and a restrained pink accent |
-| `breakfast.webp` | A small off-white ceramic bowl of oatmeal with blueberries and a few sliced pears. | golden oat, slate blue and soft cream |
+| File | Subject |
+| --- | --- |
+| `week-tab.webp` | A chunky cobalt-blue tear-off weekly calendar with two thick navy ring tabs, a warm off-white page, and two bold small green grid marks. Three-quarter view with the front nearly square-on, tilted at most five degrees. The icon reads as a calendar at 32px. Empty grid marks only, absolutely no numbers or letters. |
+| `shop-basket.webp` | A chunky muted jade-green hand-held supermarket shopping basket with one cobalt-blue raised handle and two broad cutouts. Three-quarter view and clean silhouette. The basket is empty. The icon reads at 32px. |
+| `shop-done.webp` | A chunky round jade-green enamel completion seal with a bold cream check mark, a navy edge, and a tiny pale blue highlight. A wide, unmistakable single checkmark. Front facing, near flat, designed to be crystal clear at 22px. |
 
 ### Starter recipe photographs
 

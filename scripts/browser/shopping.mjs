@@ -31,6 +31,7 @@ const row = (name) => `[...document.querySelectorAll('main li label')].find(labe
   label.getClientRects().length && label.textContent.includes(${JSON.stringify(name)}))`
 const status = (message) => `document.querySelector('main')?.innerText.includes(${JSON.stringify(message)})`
 const selector = (css) => `document.querySelector(${JSON.stringify(css)})`
+const artworkLoaded = (name) => `(${selector(`main img[src$="/ui-art/${name}.webp"][alt=""]`)})?.naturalWidth > 0`
 
 function run(command, args, cwd = root) {
   execFileSync(command, args, { cwd, stdio: 'inherit' })
@@ -127,7 +128,7 @@ async function upgradeFromBaseline(base) {
   await chrome.wait('navigator.serviceWorker.controller')
 
   const oldAdd = selector('input[aria-label="Find or add a grocery item"]')
-  const newAdd = selector('input[aria-label="Add a grocery item"], input[aria-label="Add or find a grocery item"]')
+  const newAdd = selector('input[aria-label="Add a grocery item"]')
   await chrome.wait(`(${oldAdd}) || (${newAdd})`)
   const usesOldAdd = await chrome.evaluate(`Boolean(${oldAdd})`)
   await chrome.fill(usesOldAdd ? oldAdd : newAdd, 'Tea bags')
@@ -144,6 +145,7 @@ async function upgradeFromBaseline(base) {
   await chrome.click(button('Refresh'))
   await chrome.wait(`!window.beforeShoppingUpdate && (${selector('input[aria-label="Add or find a grocery item"]')})`)
   await chrome.wait(status('List complete!'))
+  await chrome.wait(artworkLoaded('shop-done'))
   assert.deepEqual(await readTable('recipes'), savedBefore)
   await chrome.click(button('Done (1)'))
   await chrome.wait(`(${row('Tea bags')})?.querySelector('input').checked`)
@@ -339,6 +341,11 @@ async function checkEmptyListShortcut() {
   })
   await chrome.evaluate(`location.hash = '#/grocery?week=${shortcutWeek}'`)
   await chrome.wait(status('No list yet'))
+  await chrome.wait(artworkLoaded('shop-basket'))
+  if (artifactDir) {
+    await chrome.wait("document.querySelectorAll('[role=status][aria-live=polite] > div').length === 0")
+    await chrome.screenshot(join(artifactDir, 'shop-empty-preview.png'))
+  }
   await chrome.click(button('Build from plan'))
   await chrome.wait(status('50 left'))
   await chrome.wait(row('Frozen peas'))
@@ -457,6 +464,9 @@ async function checkOffline() {
   await chrome.click(button('Done (1)'))
   await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
   assert.deepEqual(await readTable('recipes'), recipeBeforeBackup)
+  await chrome.evaluate("location.hash = '#/'")
+  await chrome.wait(artworkLoaded('week-tab'))
+  await chrome.wait(artworkLoaded('shop-basket'))
   await chrome.evaluate("location.hash = '#/settings'")
   const downloads = join(scratch, 'downloads')
   await mkdir(downloads)
@@ -479,6 +489,8 @@ async function checkSimpleNavigation() {
   await chrome.evaluate("location.hash = '#/';")
   await chrome.wait("document.querySelector('main h1')?.textContent === 'Today'")
   await chrome.wait(status('Open shopping list'))
+  await chrome.wait(artworkLoaded('week-tab'))
+  await chrome.wait(artworkLoaded('shop-basket'))
   await chrome.wait("document.querySelectorAll('[role=status][aria-live=polite] > div').length <= 2")
   if (artifactDir) {
     await chrome.wait("document.querySelectorAll('[role=status][aria-live=polite] > div').length === 0")
@@ -595,87 +607,6 @@ async function checkCookingRecovery() {
   process.stdout.write('Cooking recovered after extra key presses and missing recipe links, kept sessions separate, and resumed the planned meal and its timer offline.\n')
 }
 
-async function checkRecipeCover() {
-  const coverEdit = (label) => `[...document.querySelectorAll('dialog[open] a')]
-    .find(link => link.textContent.trim() === ${JSON.stringify(label)})`
-  const pasta = button('Pasta plate')
-  const coverUrl = '/MealHelp/recipe-covers/pasta.webp'
-  const visibleCover = `document.querySelector('main figure img[src="${coverUrl}"]')?.naturalWidth > 0`
-
-  await chrome.click(button('More actions'))
-  await chrome.click(coverEdit('Add a recipe cover'))
-  await chrome.wait("document.activeElement?.id === 'recipe-cover-label'")
-  await chrome.click(pasta)
-  await chrome.wait(`(${pasta})?.getAttribute('aria-pressed') === 'true'`)
-  await chrome.wait("document.querySelector('#recipe-cover img')?.naturalWidth > 0")
-  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 320)
-  if (artifactDir) {
-    await chrome.wait("!document.body.innerText.includes('Recipe saved.')")
-    await chrome.screenshot(join(artifactDir, 'recipe-cover-320.png'))
-  }
-  await chrome.click(selector('#recipe-cover summary'))
-  const prompt = selector('#recipe-cover textarea')
-  const promptText = await chrome.evaluate(`(${prompt})?.value`)
-  assert.match(promptText, /Weeknight lemon pasta/)
-  assert.match(promptText, /lemons/)
-  await chrome.evaluate(`Object.defineProperty(navigator, 'clipboard', {
-    configurable: true, value: { writeText: (text) => { window.copiedArtPrompt = text } },
-  })`)
-  await chrome.click(button('Copy prompt'))
-  assert.equal(await chrome.evaluate('window.copiedArtPrompt'), promptText)
-  await chrome.evaluate('delete navigator.clipboard')
-  await chrome.click(button('Save changes'))
-  await chrome.wait(visibleCover)
-  await chrome.wait(status('AI-generated illustration'))
-  assert.equal((await readTable('recipes'))[0].image, coverUrl)
-
-  await chrome.click(button('More actions'))
-  await chrome.click(coverEdit('Edit recipe cover'))
-  await chrome.click(button('Soup bowl'))
-  const cancel = `[...document.querySelectorAll('main a, main button')]
-    .find(control => control.textContent.trim() === 'Cancel')`
-  await chrome.click(cancel)
-  await chrome.wait(visibleCover)
-  assert.equal((await readTable('recipes'))[0].image, coverUrl)
-
-  await chrome.wait("navigator.serviceWorker.ready.then(reg => Boolean(reg.active))")
-  if (!await chrome.evaluate('Boolean(navigator.serviceWorker.controller)')) {
-    await chrome.evaluate('window.beforeCoverTestReload = true')
-    await chrome.send('Page.reload')
-    await chrome.wait(`!window.beforeCoverTestReload && (${visibleCover})`)
-  }
-  await chrome.wait('navigator.serviceWorker.controller')
-  await chrome.send('Network.enable')
-  await chrome.send('Network.emulateNetworkConditions', {
-    offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0,
-  })
-  try {
-    await chrome.evaluate('window.beforeCoverTestReload = true')
-    await chrome.send('Page.reload')
-    await chrome.wait(`!window.beforeCoverTestReload && (${visibleCover})`)
-    assert.equal(await chrome.evaluate('navigator.onLine'), false)
-  } finally {
-    await chrome.send('Network.emulateNetworkConditions', {
-      offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
-    })
-  }
-  await chrome.click(button('More actions'))
-  await chrome.click(coverEdit('Edit recipe cover'))
-  await chrome.send('DOM.enable')
-  const { root: document } = await chrome.send('DOM.getDocument')
-  const { nodeId } = await chrome.send('DOM.querySelector', {
-    nodeId: document.nodeId, selector: '#recipe-cover input[type=file]',
-  })
-  assert.ok(nodeId, 'The existing recipe image uploader is available')
-  await chrome.send('DOM.setFileInputFiles', { nodeId, files: [join(root, 'public', 'icon-192.png')] })
-  const uploadedImage = selector('#recipe-cover img[src^="data:image/"]')
-  await chrome.wait(`(${uploadedImage})?.naturalWidth > 0`)
-  await chrome.click(cancel)
-  await chrome.wait(visibleCover)
-  assert.equal((await readTable('recipes'))[0].image, coverUrl)
-  process.stdout.write('A generated recipe cover saved, survived canceling a replacement, and rendered after an offline reload at 320px.\n')
-}
-
 async function checkFirstRun(base) {
   await chrome.close()
   chrome = await openChrome(join(scratch, 'first-run'))
@@ -701,7 +632,6 @@ async function checkFirstRun(base) {
   await chrome.click(button('Save recipe'))
   await chrome.wait("document.querySelector('main h1')?.textContent === 'Weeknight lemon pasta'")
   assert.equal((await readTable('recipes'))[0].notes, 'Save some pasta water.')
-  await checkRecipeCover()
   await chrome.click(button('Grocery list'))
   await chrome.click(button('Add 2 ingredients'))
   await chrome.click(button('View list'))

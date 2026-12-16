@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowRight, BookOpen, CalendarDays, ChefHat, Ellipsis, Plus, Refrigerator, ShoppingCart } from 'lucide-react'
+import { ArrowRight, BookOpen, ChefHat, Ellipsis, Plus, Refrigerator } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
+import { uiArtwork } from '@/components/common/uiArtwork'
 import { db } from '@/db/database'
 import { mealTitle } from '@/features/planner/mealTitle'
 import { SyncNotice } from '@/features/sharing/SyncNotice'
@@ -85,12 +86,12 @@ export function HomePage() {
 
       <div className={styles.shortcuts}>
         <Link to={`/plan/${weekStart}`}>
-          <CalendarDays size={19} aria-hidden="true" />
+          <img src={uiArtwork.plan} alt="" width={36} height={36} />
           <span><strong>Plan this week</strong><small>{formatWeekRange(weekStart)}</small></span>
           <ArrowRight size={16} aria-hidden="true" />
         </Link>
         <Link to={`/grocery?week=${weekStart}`}>
-          <ShoppingCart size={19} aria-hidden="true" />
+          <img src={uiArtwork.shop} alt="" width={36} height={36} />
           <span><strong>Open shopping list</strong><small>{formatWeekRange(weekStart)}</small></span>
           <ArrowRight size={16} aria-hidden="true" />
         </Link>

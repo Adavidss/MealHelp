@@ -13,7 +13,6 @@ import {
   ExternalLink,
   Globe,
   Heart,
-  ImagePlus,
   Library,
   Minus,
   Pencil,
@@ -51,7 +50,6 @@ import {
   ingredientsAsText,
   scaleLabel,
 } from './ingredientDisplay'
-import { isRecipeCover } from './recipeCovers'
 import { RecipeCostPanel } from './RecipeCostPanel'
 import { rememberScale, rememberedScale } from './recipeView'
 import styles from './RecipeDetailPage.module.css'
@@ -244,12 +242,7 @@ export function RecipeDetailPage() {
             Grocery list
           </button>
         </div>
-        {recipe.image ? (
-          <figure className={styles.cover}>
-            <img src={recipe.image} alt="" className={styles.hero} />
-            {isRecipeCover(recipe.image) ? <figcaption className="field-hint">AI-generated illustration</figcaption> : null}
-          </figure>
-        ) : null}
+        {recipe.image ? <img src={recipe.image} alt="" className={styles.hero} /> : null}
         {recipe.description ? (
           <p className={styles.description}>{recipe.description}</p>
         ) : null}
@@ -554,9 +547,6 @@ export function RecipeDetailPage() {
           }}>
             <Library size={17} aria-hidden="true" /> Collections
           </button>
-          <Link to={`/recipes/${recipe.id}/edit`} state={{ focus: 'cover' }} className="btn btn-secondary btn-block">
-            <ImagePlus size={17} aria-hidden="true" /> {recipe.image ? 'Edit recipe cover' : 'Add a recipe cover'}
-          </Link>
           <Link to={`/recipes/${recipe.id}/print`} className="btn btn-secondary btn-block" onClick={() => setMoreOpen(false)}>
             <Printer size={17} aria-hidden="true" />
             Print this recipe
