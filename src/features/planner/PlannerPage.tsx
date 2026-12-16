@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CopyPlus,
+  Ellipsis,
   Printer,
   ShoppingCart,
   Sparkles,
@@ -15,6 +16,7 @@ import { copyWeek, movePlannedMeal } from '@/db/plans'
 import { rebuildGroceryList } from '@/db/grocery'
 import type { MealSlotConfig } from '@/models'
 import { addDays, formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
+import { Modal } from '@/components/common/Modal'
 import { EmptyState } from '@/components/common/EmptyState'
 import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { useToast } from '@/components/common/Toast'
@@ -46,6 +48,7 @@ export function PlannerPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = week.meals.find((meal) => meal.id === selectedId) ?? null
   const [openingGroceries, setOpeningGroceries] = useState(false)
+  const [planToolsOpen, setPlanToolsOpen] = useState(false)
 
   const mealSlots = settings.mealSlots
 
@@ -140,7 +143,7 @@ export function PlannerPage() {
 
   return (
     <div className="page">
-      <header className="page-header">
+      <header className={`page-header ${styles.weekHeader}`}>
         <div>
           <h1 className="page-title">{formatWeekRange(weekStart)}</h1>
           <p className="page-subtitle">
@@ -196,37 +199,60 @@ export function PlannerPage() {
       </div>
 
       <div className={styles.actionBar}>
-        <Link to={`/plan-week?week=${weekStart}&quick=1`} className="btn btn-primary">
-          <Zap size={17} aria-hidden="true" />
-          Plan it for me
-        </Link>
-        <Link to={`/plan-week?week=${weekStart}`} className="btn btn-secondary">
-          <Sparkles size={17} aria-hidden="true" />
-          Customise
-        </Link>
         <button
           type="button"
-          className="btn btn-secondary"
+          className={`btn ${summary.planned ? 'btn-primary' : 'btn-secondary'}`}
           onClick={() => void openGroceryList()}
           disabled={openingGroceries}
         >
           <ShoppingCart size={17} aria-hidden="true" />
           Grocery list
         </button>
-        <button type="button" className="btn btn-secondary" onClick={() => void copyLastWeek()}>
-          <CopyPlus size={17} aria-hidden="true" />
-          Copy last week
+        {summary.planned > 0 ? (
+          <Link to={`/plan-week?week=${weekStart}&quick=1`} className="btn btn-secondary">
+            <Zap size={17} aria-hidden="true" />
+            Auto-plan
+          </Link>
+        ) : null}
+        <button
+          type="button"
+          className="btn btn-secondary btn-icon"
+          aria-label="Plan tools"
+          aria-haspopup="dialog"
+          onClick={() => setPlanToolsOpen(true)}
+        >
+          <Ellipsis size={20} aria-hidden="true" />
         </button>
-        <Link to={`/print/${weekStart}`} className="btn btn-secondary">
-          <Printer size={17} aria-hidden="true" />
-          Print
-        </Link>
       </div>
+
+      {planToolsOpen ? (
+        <Modal open title="Plan tools" onClose={() => setPlanToolsOpen(false)}>
+          <div className={styles.planTools}>
+            {summary.planned > 0 ? (
+              <Link to={`/plan-week?week=${weekStart}`} className="btn btn-secondary">
+                <Sparkles size={17} aria-hidden="true" />
+                Customise plan
+              </Link>
+            ) : null}
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              setPlanToolsOpen(false)
+              void copyLastWeek()
+            }}>
+              <CopyPlus size={17} aria-hidden="true" />
+              Copy last week
+            </button>
+            <Link to={`/print/${weekStart}`} className="btn btn-secondary">
+              <Printer size={17} aria-hidden="true" />
+              Print plan
+            </Link>
+          </div>
+        </Modal>
+      ) : null}
 
       {summary.planned === 0 ? (
         <EmptyState
-          title="Let's figure out what you're eating this week."
-          description="One tap and MealHelp suggests a week that fits how much you actually want to cook. Change anything you like before you accept it — or fill the days in yourself."
+          title="Plan your week"
+          description="Get suggestions or add meals to the days below."
         >
           <Link to={`/plan-week?week=${weekStart}&quick=1`} className="btn btn-primary">
             <Zap size={17} aria-hidden="true" />

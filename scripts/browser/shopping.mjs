@@ -156,10 +156,21 @@ async function shop() {
   await chrome.wait(status('50 left'))
   await chrome.wait(`(${row('Frozen peas')})?.closest('section')?.querySelector('h2')?.textContent.trim() === 'Frozen'`)
   assert.equal(await chrome.evaluate(`Boolean(${row('Broccolis')}) || Boolean(${row('Cilantros')})`), false)
+  const addField = selector('input[aria-label="Add a grocery item"]')
+  const findField = selector('input[aria-label="Find on list"]')
+  await chrome.fill(addField, 'Apples')
+  const addTop = await chrome.evaluate(`(${addField}).getBoundingClientRect().top`)
   await chrome.click(button('Find on list'))
-  await chrome.fill(selector('input[aria-label="Find on list"]'), 'jalapeno')
+  await chrome.wait(`document.activeElement === (${findField})`)
+  assert.equal(await chrome.evaluate(`Boolean(${addField})`), false)
+  assert.ok(Math.abs(await chrome.evaluate(`(${findField}).getBoundingClientRect().top`) - addTop) < 8)
+  await chrome.fill(findField, 'jalapeno')
   await chrome.wait(row('Jalapeño'))
   await chrome.wait(`!(${row('Yellow onion')})`)
+  await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+  await chrome.wait(`document.activeElement === (${button('Find on list')})`)
+  assert.equal(await chrome.evaluate(`(${addField}).value`), 'Apples')
+  await chrome.click(button('Find on list'))
   await chrome.click(button('Close search'))
 
   await chrome.click(button('Details for Lemons'))
@@ -212,8 +223,24 @@ async function shop() {
 async function openGroceriesFromPlan() {
   await chrome.evaluate(`location.hash = '#/plan/${week}'`)
   await chrome.wait(status(recipe.title))
-  await chrome.click(button('Grocery list'))
+  const plannerLink = button('Grocery list')
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 320, height: 700, deviceScaleFactor: 1, mobile: true,
+  })
+  await chrome.wait('document.documentElement.clientWidth === 320')
+  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 320)
+  assert.ok(await chrome.evaluate(`(${plannerLink}).getBoundingClientRect().right <= 320`))
+  await chrome.click(button('Plan tools'))
+  const printHref = selector('dialog[open] a[href*="/print/"]')
+  await chrome.wait(printHref)
+  assert.equal(await chrome.evaluate(`(${printHref}).getAttribute('href')`), `#/print/${week}`)
+  await chrome.wait(button('Copy last week'))
+  await chrome.click(button('Close'))
+  await chrome.click(plannerLink)
   await chrome.wait(`location.hash === '#/grocery?week=${week}'`)
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+  })
 }
 
 async function checkQuantityReview() {
@@ -298,6 +325,28 @@ async function checkRecipeGroceries() {
   await chrome.wait(`(${lemons})?.querySelector('input:enabled')?.checked === false`)
   await chrome.click(button('Cancel'))
   process.stdout.write('Recipe-to-groceries kept the selected week, servings, and exclusions through cancel, save, and reopen.\n')
+}
+
+async function checkEmptyListShortcut() {
+  const shortcutWeek = '2026-11-23'
+  const planId = 'test-empty-shortcut-plan'
+  await chrome.evaluate("location.hash = '#/settings'")
+  await importBackup({
+    ...fixture,
+    data: {
+      mealPlans: [{ ...fixture.data.mealPlans[0], id: planId, weekStart: shortcutWeek }],
+      plannedMeals: [{
+        ...fixture.data.plannedMeals[0], id: 'test-empty-shortcut-meal', planId, date: shortcutWeek,
+      }],
+    },
+  })
+  await chrome.evaluate(`location.hash = '#/grocery?week=${shortcutWeek}'`)
+  await chrome.wait(status('No list yet'))
+  await chrome.click(button('Build from plan'))
+  await chrome.wait(status('50 left'))
+  await chrome.wait(row('Frozen peas'))
+  assert.equal(await chrome.evaluate('location.hash'), `#/grocery?week=${shortcutWeek}`)
+  process.stdout.write('An empty grocery list built directly from its saved plan without leaving the screen.\n')
 }
 
 async function checkPinnedPreview() {
@@ -441,6 +490,7 @@ try {
   await checkQuantityReview()
   await checkRecipeGroceries()
   await checkSharedTrip()
+  await checkEmptyListShortcut()
   await checkPinnedPreview()
   await checkNarrowLayout()
   await mergeOlderBackup()

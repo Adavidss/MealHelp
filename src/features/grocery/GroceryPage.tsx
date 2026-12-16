@@ -53,6 +53,7 @@ export function GroceryPage() {
   const [query, setQuery] = useState('')
   const [searchOpen, setSearchOpen] = useState(false)
   const searchToggle = useRef<HTMLButtonElement>(null)
+  const restoreSearchFocus = useRef(false)
   const [toolsOpen, setToolsOpen] = useState(false)
   const [undo, setUndo] = useState<{ week: string; message: string; run: () => Promise<void> }>()
   const aisleId = useId()
@@ -62,6 +63,7 @@ export function GroceryPage() {
   const undoButton = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef<{ trigger: HTMLInputElement; nextId?: string }>(null)
   const [adding, setAdding] = useState(false)
+  const [rebuilding, setRebuilding] = useState(false)
   const [detail, setDetail] = useState<{ week: string; id: string }>()
   const [showCompleted, setShowCompleted] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
@@ -106,10 +108,25 @@ export function GroceryPage() {
   const extras = list?.extras ?? []
   const total = activeItems.length
   const remaining = activeItems.filter((item) => !item.checked && !item.haveIt).length
+  const allArchived = Boolean(list?.items.length && !total)
+  const finding = Boolean(total && searchOpen)
 
   const selectedItem = detail?.week === weekStart
     ? list?.items.find((item) => item.id === detail.id)
     : undefined
+
+  useLayoutEffect(() => {
+    if (finding || !restoreSearchFocus.current) return
+    restoreSearchFocus.current = false
+    const target = searchToggle.current ?? addInput.current
+    target?.focus({ preventScroll: true })
+  }, [finding])
+
+  const closeSearch = () => {
+    restoreSearchFocus.current = true
+    setSearchOpen(false)
+    setQuery('')
+  }
 
   useLayoutEffect(() => {
     const next = pendingFocus.current
@@ -151,15 +168,23 @@ export function GroceryPage() {
     }
   }
 
-  const regenerate = () => changeList(async () => {
+  const regenerate = async () => {
+    if (rebuilding) return
+    setRebuilding(true)
     setToolsOpen(false)
-    const updated = await rebuildGroceryList(weekStart)
-    if (!updated) {
-      toast('Add a meal to this week’s plan first.')
-      return
+    try {
+      await changeList(async () => {
+        const updated = await rebuildGroceryList(weekStart)
+        if (!updated) {
+          toast('Add a meal to this week’s plan first.')
+          return
+        }
+        toast('List updated from your plan.', { tone: 'success' })
+      })
+    } finally {
+      setRebuilding(false)
     }
-    toast('List updated from your plan.', { tone: 'success' })
-  })
+  }
 
   const addItem = async () => {
     const name = newItem.trim()
@@ -290,68 +315,72 @@ export function GroceryPage() {
       </header>
 
       <div className={styles.shoppingToolbar} ref={toolbarRef}>
-        <div className={styles.listInputs}>
-          <form
-            className={styles.addRow}
-            onSubmit={(event) => {
-              event.preventDefault()
-              void addItem()
-            }}
-          >
-            <input
-              ref={addInput}
-              className="input"
-              aria-label="Add a grocery item"
-              placeholder="Add an item"
-              enterKeyHint="done"
-              autoComplete="off"
-              value={newItem}
-              onChange={(event) => setNewItem(event.target.value)}
+        {finding ? (
+          <div className={styles.listInputs} onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            closeSearch()
+          }}>
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              placeholder="Find on list"
+              label="Find on list"
+              autoFocus
+              trailing={
+                <button type="button" className="btn btn-ghost btn-icon" aria-label="Close search" onClick={closeSearch}>
+                  <X size={19} aria-hidden="true" />
+                </button>
+              }
             />
-            <button
-              type="submit"
-              className="btn btn-primary btn-icon"
-              aria-label="Add item"
-              disabled={!newItem.trim() || adding}
-              onPointerDown={(event) => {
-                if (document.activeElement === addInput.current) event.preventDefault()
+          </div>
+        ) : (
+          <div className={styles.listInputs}>
+            <form
+              className={styles.addRow}
+              onSubmit={(event) => {
+                event.preventDefault()
+                void addItem()
               }}
             >
-              <Plus size={20} aria-hidden="true" />
-            </button>
-            {total ? (
+              <input
+                ref={addInput}
+                className="input"
+                aria-label="Add a grocery item"
+                placeholder="Add an item"
+                enterKeyHint="done"
+                autoComplete="off"
+                value={newItem}
+                onChange={(event) => setNewItem(event.target.value)}
+              />
               <button
-                ref={searchToggle}
-                type="button"
-                className="btn btn-secondary btn-icon"
-                aria-label={searchOpen ? 'Close search' : 'Find on list'}
-                aria-expanded={searchOpen}
-                onClick={() => {
-                  setSearchOpen(!searchOpen)
-                  setQuery('')
+                type="submit"
+                className="btn btn-primary btn-icon"
+                aria-label="Add item"
+                disabled={!newItem.trim() || adding}
+                onPointerDown={(event) => {
+                  if (document.activeElement === addInput.current) event.preventDefault()
                 }}
               >
-                {searchOpen ? <X size={19} aria-hidden="true" /> : <Search size={19} aria-hidden="true" />}
+                <Plus size={20} aria-hidden="true" />
               </button>
-            ) : null}
-          </form>
-          {total && searchOpen ? (
-            <div onKeyDown={(event) => {
-              if (event.key !== 'Escape') return
-              setSearchOpen(false)
-              setQuery('')
-              searchToggle.current?.focus()
-            }}>
-              <SearchField
-                value={query}
-                onChange={setQuery}
-                placeholder="Find on list"
-                label="Find on list"
-                autoFocus
-              />
-            </div>
-          ) : null}
-        </div>
+              {total ? (
+                <button
+                  ref={searchToggle}
+                  type="button"
+                  className="btn btn-secondary btn-icon"
+                  aria-label="Find on list"
+                  onClick={() => {
+                    setQuery('')
+                    setSearchOpen(true)
+                  }}
+                >
+                  <Search size={19} aria-hidden="true" />
+                </button>
+              ) : null}
+            </form>
+          </div>
+        )}
         <span className="sr-only" role="status">{undo?.week === weekStart ? undo.message : ''}</span>
         {total || undo?.week === weekStart ? (
           <div className={styles.shoppingBar}>
@@ -400,10 +429,14 @@ export function GroceryPage() {
 
       {observedList === null || (list && !total) ? (
         <EmptyState
-          title="No list yet"
-          description="Add an item or make a list from your meal plan."
+          title={allArchived ? 'All caught up' : 'No list yet'}
+          description={allArchived ? 'You’ve cleared the checked items for this week.' : 'Add an item or build the list from your meal plan.'}
         >
-          <Link to={`/plan/${weekStart}`} className="btn btn-primary">
+          <button type="button" className="btn btn-primary" disabled={rebuilding} onClick={() => void regenerate()}>
+            <RefreshCw size={17} aria-hidden="true" />
+            {rebuilding ? 'Updating…' : allArchived ? 'Update from plan' : 'Build from plan'}
+          </button>
+          <Link to={`/plan/${weekStart}`} className="btn btn-secondary">
             Open the planner
           </Link>
         </EmptyState>
@@ -509,6 +542,9 @@ export function GroceryPage() {
       <Modal open={toolsOpen} title="List tools" onClose={() => setToolsOpen(false)}>
         <div className={styles.toolBody}>
           <div className="row-tight">
+            <button type="button" className="btn btn-secondary" disabled={rebuilding} onClick={() => void regenerate()}>
+              <RefreshCw size={18} aria-hidden="true" /> Update from plan
+            </button>
             <button
               type="button"
               className="btn btn-secondary"
@@ -537,9 +573,7 @@ export function GroceryPage() {
             >
               Pantry
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => void regenerate()}>
-              <RefreshCw size={18} aria-hidden="true" /> Update from plan
-            </button>
+
           </div>
 
           {extras.length ? (
