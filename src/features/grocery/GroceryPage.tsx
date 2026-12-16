@@ -8,6 +8,7 @@ import {
   addManualGroceryItem,
   clearCheckedItems,
   getGroceryList,
+  matchesGroceryStatus,
   rebuildGroceryList,
   removeGroceryItem,
   removeRecipeFromGroceryList,
@@ -34,8 +35,16 @@ import { ShareGroceryDialog } from '@/features/sharing/ShareGroceryDialog'
 import { CostPanel } from './CostPanel'
 import { GroceryItemDetails } from './GroceryItemDetails'
 import { SurpriseSheet } from '@/features/discover/SurpriseSheet'
+import { readCheckoffUndo, writeCheckoffUndo, type CheckoffUndo } from './checkoffUndo'
 import { useShoppingPosition } from './useShoppingPosition'
 import styles from './GroceryPage.module.css'
+
+type ShoppingUndo = CheckoffUndo | {
+  kind: 'transient'
+  week: string
+  message: string
+  run: () => Promise<void>
+}
 
 export function GroceryPage() {
   const { settings } = useSettings()
@@ -53,9 +62,15 @@ export function GroceryPage() {
   const list = observedList?.weekStart === weekStart ? observedList : undefined
   const [newItem, setNewItem] = useState('')
   const [entryFocused, setEntryFocused] = useState(false)
-  const [jumpItemId, setJumpItemId] = useState<string>()
+  const [itemFocus, setItemFocus] = useState<{
+    id: string
+    undo?: { week: string; appliedAt: string | undefined }
+  }>()
   const [toolsOpen, setToolsOpen] = useState(false)
-  const [undo, setUndo] = useState<{ week: string; message: string; run: () => Promise<void> }>()
+  const [undo, setUndo] = useState<ShoppingUndo | undefined>(readCheckoffUndo)
+  const [undoing, setUndoing] = useState(false)
+  const undoInFlight = useRef(false)
+  const undoDescriptionId = useId()
   const aisleId = useId()
   const pageRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
@@ -120,6 +135,15 @@ export function GroceryPage() {
   const total = activeItems.length
   const remaining = activeItems.filter((item) => !item.checked && !item.haveIt).length
   const allArchived = Boolean(list?.items.length && !total)
+  const undoForWeek = undo?.week === weekStart ? undo : undefined
+  const currentUndo = undoForWeek?.kind === 'checkoff' && (list?.id !== undoForWeek.listId ||
+    !list.items.some((item) => matchesGroceryStatus(item, undoForWeek.change)))
+    ? undefined
+    : undoForWeek
+
+  useLayoutEffect(() => {
+    writeCheckoffUndo(undo?.kind === 'checkoff' ? undo : undefined)
+  }, [undo])
 
   useShoppingPosition(weekStart, tab === 'list' && Boolean(list), pageRef, toolbarRef)
 
@@ -128,20 +152,30 @@ export function GroceryPage() {
     : undefined
 
   useLayoutEffect(() => {
-    if (!jumpItemId) return
-    const target = document.getElementById(`${aisleId}-item-${jumpItemId}`)
-    if (target) {
-      target.scrollIntoView({ block: 'center' })
-      target.focus({ preventScroll: true })
+    if (!itemFocus) return
+    if (itemFocus.undo) {
+      if (itemFocus.undo.week !== weekStart || document.activeElement !== document.body) {
+        setItemFocus(undefined)
+        return
+      }
+      const restored = list?.items.find((item) => item.id === itemFocus.id)
+      if (restored && restored.updatedAt === itemFocus.undo.appliedAt) return
     }
-    setJumpItemId(undefined)
-  }, [aisleId, jumpItemId, showCompleted])
+    const target = document.getElementById(`${aisleId}-item-${itemFocus.id}`)
+    if (target) {
+      target.scrollIntoView({ block: itemFocus.undo ? 'nearest' : 'center' })
+      target.focus({ preventScroll: true })
+    } else if (itemFocus.undo) {
+      addInput.current?.focus()
+    }
+    setItemFocus(undefined)
+  }, [aisleId, itemFocus, list, showCompleted, weekStart])
 
   const openMatch = (item: GroceryItem) => {
     if (item.checked || item.haveIt) setShowCompleted(true)
     setNewItem('')
     setEntryFocused(false)
-    setJumpItemId(item.id)
+    setItemFocus({ id: item.id })
   }
 
   useLayoutEffect(() => {
@@ -246,19 +280,13 @@ export function GroceryPage() {
   }
 
   const changeStatus = async (apply: () => ReturnType<typeof toggleGroceryItem>, message: string) => {
+    if (!list) return false
     let changed = false
     await changeList(async () => {
       const change = await apply()
       if (!change) return
       changed = true
-      setUndo({
-        week: weekStart,
-        message,
-        run: async () => {
-          const restored = await restoreGroceryStatus(weekStart, change)
-          if (!restored) toast('This item changed since your last action.')
-        },
-      })
+      setUndo({ kind: 'checkoff', listId: list.id, week: weekStart, message, change })
     })
     return changed
   }
@@ -274,6 +302,7 @@ export function GroceryPage() {
   const clearDone = () => changeList(async () => {
     const cleared = await clearCheckedItems(weekStart)
     if (cleared.length) setUndo({
+      kind: 'transient',
       week: weekStart,
       message: 'Cleared checked items',
       run: async () => {
@@ -283,14 +312,29 @@ export function GroceryPage() {
     })
   })
 
-  const undoAction = async () => {
-    if (!undo || undo.week !== weekStart) return
-    setUndo(undefined)
+  const undoAction = async (trigger: HTMLButtonElement) => {
+    if (!currentUndo || undoInFlight.current) return
+    const keyboard = trigger.matches(':focus-visible')
+    undoInFlight.current = true
+    setUndoing(true)
     try {
-      await undo.run()
+      if (currentUndo.kind === 'checkoff') {
+        const restored = await restoreGroceryStatus(weekStart, currentUndo.change, currentUndo.listId)
+        if (!restored) toast('This item changed since your last action.')
+        else if (keyboard && (document.activeElement === trigger || document.activeElement === document.body)) {
+          const { previous, applied } = currentUndo.change
+          if (previous.checked || previous.haveIt) setShowCompleted(true)
+          setItemFocus({ id: applied.id, undo: { week: weekStart, appliedAt: applied.updatedAt } })
+        }
+      } else {
+        await currentUndo.run()
+      }
+      setUndo((latest) => latest === currentUndo ? undefined : latest)
     } catch {
-      setUndo((current) => current ?? undo)
       toast('Could not undo that change. Please try again.', { tone: 'error' })
+    } finally {
+      undoInFlight.current = false
+      setUndoing(false)
     }
   }
 
@@ -390,8 +434,8 @@ export function GroceryPage() {
             </ul>
           ) : null}
         </div>
-        <span className="sr-only" role="status">{undo?.week === weekStart ? undo.message : ''}</span>
-        {total || undo?.week === weekStart ? (
+        <span className="sr-only" id={undoDescriptionId} role="status">{currentUndo?.message ?? ''}</span>
+        {total || currentUndo ? (
           <div className={styles.shoppingBar}>
             {total ? (
               <div className={styles.progress}>
@@ -423,12 +467,14 @@ export function GroceryPage() {
                 <ChevronDown size={16} aria-hidden="true" />
               </div>
             ) : null}
-            {undo?.week === weekStart ? (
+            {currentUndo ? (
               <button
                 ref={undoButton}
                 type="button"
+                aria-describedby={undoDescriptionId}
+                disabled={undoing}
                 className={`btn btn-ghost ${styles.undoButton}`}
-                onClick={() => void undoAction()}
+                onClick={(event) => void undoAction(event.currentTarget)}
               >
                 <Undo2 size={16} aria-hidden="true" /> Undo
               </button>
@@ -615,6 +661,7 @@ export function GroceryPage() {
             const removed = await removeGroceryItem(weekStart, selectedItem.id)
             if (!removed) return
             setUndo({
+              kind: 'transient',
               week: weekStart,
               message: `Removed ${selectedItem.name}`,
               run: () => restoreGroceryItems(weekStart, [removed]),

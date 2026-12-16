@@ -128,7 +128,7 @@ async function upgradeFromBaseline(base) {
   await chrome.wait('navigator.serviceWorker.controller')
 
   const oldAdd = selector('input[aria-label="Find or add a grocery item"]')
-  const newAdd = selector('input[aria-label="Add a grocery item"]')
+  const newAdd = selector('input[aria-label="Add a grocery item"], input[aria-label="Add or find a grocery item"]')
   await chrome.wait(`(${oldAdd}) || (${newAdd})`)
   const usesOldAdd = await chrome.evaluate(`Boolean(${oldAdd})`)
   await chrome.fill(usesOldAdd ? oldAdd : newAdd, 'Tea bags')
@@ -476,6 +476,41 @@ async function checkOffline() {
   await chrome.wait(status('51 left'))
   await reload()
   await chrome.wait(status('51 left'))
+  const undo = button('Undo')
+  await chrome.wait(`document.getElementById((${undo})?.getAttribute('aria-describedby'))?.textContent === 'Checked off Lemons'`)
+  const { nodes } = await chrome.send('Accessibility.getFullAXTree')
+  assert.ok(nodes.some((node) => node.role?.value === 'button' && node.name?.value === 'Undo' &&
+    node.description?.value === 'Checked off Lemons'))
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 320, height: 760, deviceScaleFactor: 1, mobile: true,
+  })
+  const zoomed = await chrome.evaluate(`(() => {
+    document.documentElement.style.fontSize = '200%'
+    const aisle = document.querySelector('select[aria-label="Jump to aisle"]')
+    const style = getComputedStyle(aisle)
+    const context = document.createElement('canvas').getContext('2d')
+    context.font = style.fontSize + ' ' + style.fontFamily
+    const available = aisle.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    return {
+      width: document.documentElement.scrollWidth,
+      labelFits: context.measureText(aisle.options[aisle.selectedIndex].text).width <= available,
+    }
+  })()`)
+  assert.deepEqual(zoomed, { width: 320, labelFits: true })
+  await chrome.evaluate("document.documentElement.style.removeProperty('font-size')")
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+  })
+  await chrome.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  await chrome.evaluate(`(${undo}).focus()`)
+  await chrome.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
+  await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
+  await chrome.wait(status('52 left'))
+  await chrome.wait(`document.activeElement === (${row('Lemons')})?.querySelector('input') &&
+    !document.activeElement.checked`)
+  await chrome.click(row('Lemons'))
+  await chrome.wait(status('51 left'))
   await chrome.click(button('Done (1)'))
   await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
   assert.deepEqual(await readTable('recipes'), recipeBeforeBackup)
@@ -494,7 +529,7 @@ async function checkOffline() {
   assert.deepEqual(backup.data.recipes, recipeBeforeBackup)
   assert.deepEqual(backup.data.priceBook, [price])
   assert.ok(backup.data.groceryLists.find((list) => list.weekStart === week).items.some((item) => item.name === 'Lemons' && item.checked))
-  process.stdout.write('Offline reload kept the active aisle in view and check-off still worked. The saved recipe data survived merge and offline export.\n')
+  process.stdout.write('Offline reload kept the active aisle in view and let the shopper undo the last check-off. The saved recipe data survived merge and offline export.\n')
 }
 
 async function checkSimpleNavigation() {

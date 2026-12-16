@@ -272,8 +272,9 @@
 
 .shoppingBar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   padding-block: var(--space-1);
   background: var(--paper);
 }
@@ -319,6 +320,7 @@
 
 .aislePicker {
   position: relative;
+  min-width: min(calc(3.1rem + var(--space-6) + var(--space-3)), 100%);
   max-width: 42%;
 }
 
@@ -338,6 +340,7 @@
 }
 
 .undoButton {
+  margin-inline-start: auto;
   color: var(--sage-ink);
   padding-inline: var(--space-2);
 }

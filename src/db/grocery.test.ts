@@ -285,7 +285,8 @@ describe('rebuilding after shopping', () => {
     expect(larger.items[0]).toMatchObject({ id, checked: false })
     expect(shoppingQuantityLabel(larger.items[0])).toBe('1/2 cup')
     const checkedAgain = (await toggleGroceryItem(WEEK, id, true))!
-    expect(await restoreGroceryStatus(WEEK, checkedAgain)).toBe(true)
+    const savedUndo = JSON.parse(JSON.stringify(checkedAgain)) as typeof checkedAgain
+    expect(await restoreGroceryStatus(WEEK, savedUndo, larger.id)).toBe(true)
     expect(shoppingQuantityLabel((await getGroceryList(WEEK))!.items[0])).toBe('1/2 cup')
     const smaller = await addRecipeToGroceryList(WEEK, recipe)
     expect(smaller.items[0]).toMatchObject({ id, archived: true, checked: true })
@@ -326,6 +327,33 @@ describe('grocery undo', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('preserves quantity and aisle edits when applying a saved check-off undo', async () => {
+    await addManualGroceryItem(WEEK, 'milk')
+    const list = (await getGroceryList(WEEK))!
+    const item = list.items[0]
+    const action = (await toggleGroceryItem(WEEK, item.id, true))!
+    const savedUndo = JSON.parse(JSON.stringify(action)) as typeof action
+    await setGroceryItemDetails(WEEK, item.id, { category: 'Frozen', quantityOverride: [{ amount: 5 }] })
+    expect(await restoreGroceryStatus(WEEK, savedUndo, list.id)).toBe(true)
+    expect((await getGroceryList(WEEK))?.items[0]).toMatchObject({
+      checked: false, category: 'Frozen', quantityOverride: [{ amount: 5 }],
+    })
+    expect(await restoreGroceryStatus(WEEK, savedUndo, list.id)).toBe(false)
+  })
+
+  it('rejects a saved undo if the weekly list was replaced', async () => {
+    await addManualGroceryItem(WEEK, 'milk')
+    const list = (await getGroceryList(WEEK))!
+    const action = (await toggleGroceryItem(WEEK, list.items[0].id, true))!
+    const checkedList = (await getGroceryList(WEEK))!
+    await db.groceryLists.delete(list.id)
+    expect(await restoreGroceryStatus(WEEK, action, list.id)).toBe(false)
+    expect(await getGroceryList(WEEK)).toBeUndefined()
+    await db.groceryLists.put({ ...checkedList, id: 'replacement-list' })
+    expect(await restoreGroceryStatus(WEEK, action, list.id)).toBe(false)
+    expect((await getGroceryList(WEEK))?.items[0].checked).toBe(true)
   })
 
   it('keeps a newer pantry decision when an older check-off is undone', async () => {
