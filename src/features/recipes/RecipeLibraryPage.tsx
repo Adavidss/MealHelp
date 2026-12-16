@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -68,6 +68,7 @@ export function RecipeLibraryPage() {
   const [sort, setSort] = useState<RecipeSort>('recent')
   const [view, setView] = useState<'gallery' | 'list'>('list')
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const filterButton = useRef<HTMLButtonElement>(null)
   const [searchParams, setSearchParams] = useSearchParams()
   const addOpen = searchParams.get('add') === '1'
   const setAddOpen = (open: boolean) => setSearchParams((current) => {
@@ -132,6 +133,11 @@ export function RecipeLibraryPage() {
   useEffect(() => setShown(PAGE_SIZE), [query, mood, characteristics, filters, sort, tab])
 
   const filterCount = (filters.methods?.length ?? 0) + (filters.tags?.length ?? 0) + characteristics.length + Number(Boolean(mood))
+  const clearFilters = () => {
+    setFilters({})
+    setCharacteristics([])
+    setMood(undefined)
+  }
 
   const visiblePhotos = withPhotos.slice(0, shown)
   const hiddenByPaging = withPhotos.length - visiblePhotos.length
@@ -356,7 +362,9 @@ export function RecipeLibraryPage() {
             <button
               type="button"
               className="btn btn-secondary btn-icon"
+              ref={filterButton}
               onClick={() => setFiltersOpen(true)}
+              aria-haspopup="dialog"
               aria-label={`Filters${filterCount ? `, ${filterCount} active` : ''}`}
             >
               <SlidersHorizontal size={18} aria-hidden="true" />
@@ -380,35 +388,25 @@ export function RecipeLibraryPage() {
             </button>
           </div>
 
-          {/*
-            The count sits with the search rather than on a bar of its own: on
-            a phone that bar cost 46px of a screen where the controls already
-            took up nearly half of it before a single recipe appeared.
-          */}
-          {results.length !== recipes.length ? (
-            <p className={styles.resultCount}>
-              {results.length} of {recipes.length} recipes
-            </p>
+          {filterCount || results.length !== recipes.length ? (
+            <div className={styles.resultSummary}>
+              <p role="status">{results.length} of {recipes.length} recipes</p>
+              {filterCount ? (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => {
+                  clearFilters()
+                  filterButton.current?.focus()
+                }}>
+                  Clear filters
+                </button>
+              ) : null}
+            </div>
           ) : null}
 
           {results.length === 0 ? (
             <EmptyState
               title="Nothing matched"
-              description="Try a different word, or turn some filters off."
-            >
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => {
-                  setQuery('')
-                  setFilters({})
-                  setCharacteristics([])
-                  setMood(undefined)
-                }}
-              >
-                Clear everything
-              </button>
-            </EmptyState>
+              description={filterCount ? 'Try a different search or clear the filters.' : 'Try a different search.'}
+            />
           ) : view === 'gallery' ? (
             <>
               {shelves.map((shelf) => (
@@ -533,7 +531,7 @@ export function RecipeLibraryPage() {
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => { setFilters({}); setCharacteristics([]); setMood(undefined) }}
+              onClick={clearFilters}
             >
               Clear
             </button>

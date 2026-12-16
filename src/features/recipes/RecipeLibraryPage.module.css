@@ -76,8 +76,11 @@
   display: none;
 }
 
-/* Said only when it is not obvious — an unfiltered library says it in the tab. */
-.resultCount {
+.resultSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   margin: 0 0 var(--space-2);
   font-size: 0.8rem;
   color: var(--ink-faint);

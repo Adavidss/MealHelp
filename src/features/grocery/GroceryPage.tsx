@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowLeft, ChevronDown, Dices, Ellipsis, Plus, RefreshCw, Share2, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Dices, Ellipsis, Plus, RefreshCw, Search, Share2, Trash2, Undo2, X } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
 import { db } from '@/db/database'
 import {
@@ -20,6 +20,7 @@ import {
 } from '@/db/grocery'
 import { GROCERY_CATEGORIES, type GroceryItem, type Recipe } from '@/models'
 import { categoryRank } from '@/services/groceryAggregator'
+import { normalizeIngredientKey, parseIngredient } from '@/services/ingredientParser'
 import { matchByIngredients } from '@/services/recommendationEngine'
 import { isArchivedGroceryItem, remainingGroceryQuantities, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
@@ -76,6 +77,19 @@ export function GroceryPage() {
       return words.every((word) => name.includes(word))
     }).slice(0, 5)
   }, [activeItems, entryFocused, newItem])
+
+  const inputName = newItem.trim()
+  const exactName = normalizeSearch(inputName)
+  // Use the same key as quick-add so a singular search finds a plural list item.
+  const inputKey = inputName
+    ? normalizeIngredientKey(parseIngredient(inputName, undefined, { keepShoppingName: true }).ingredientName || inputName)
+    : ''
+  const exactMatches = inputName ? activeItems.filter((item) =>
+    item.key === inputKey || normalizeSearch(item.name) === exactName,
+  ) : []
+  const exactItem = exactMatches.length === 1 ? exactMatches[0] : undefined
+  const findItem = exactItem && !exactItem.checked && !exactItem.haveIt &&
+    (!exactItem.pantryStaple || exactItem.haveIt === false) ? exactItem : undefined
 
   const { pantryChecks, toBuy, done } = useMemo(() => {
     const pantryChecks: GroceryItem[] = []
@@ -321,14 +335,15 @@ export function GroceryPage() {
         >
           <form className={styles.addRow} onSubmit={(event) => {
             event.preventDefault()
-            void addItem()
+            if (findItem) openMatch(findItem)
+            else void addItem()
           }}>
             <input
               ref={addInput}
               className="input"
               aria-label="Add or find a grocery item"
               placeholder="Add or find an item"
-              enterKeyHint="go"
+              enterKeyHint={findItem ? 'search' : 'go'}
               autoComplete="off"
               value={newItem}
               onChange={(event) => setNewItem(event.target.value)}
@@ -350,13 +365,13 @@ export function GroceryPage() {
             <button
               type="submit"
               className="btn btn-primary btn-icon"
-              aria-label="Add item"
+              aria-label={findItem ? `Find ${findItem.name} on the list` : 'Add item'}
               disabled={!newItem.trim() || adding}
               onPointerDown={(event) => {
                 if (document.activeElement === addInput.current) event.preventDefault()
               }}
             >
-              <Plus size={20} aria-hidden="true" />
+              {findItem ? <Search size={20} aria-hidden="true" /> : <Plus size={20} aria-hidden="true" />}
             </button>
           </form>
           {matches.length ? (

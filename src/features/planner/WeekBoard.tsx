@@ -43,6 +43,7 @@ export function WeekBoard({
       {dates.map((date) => {
         const meals = mealsByDate.get(date) ?? []
         const daySlots = slotsForDate(slots, date)
+        const onlySlot = daySlots.length === 1 ? daySlots[0] : undefined
         const isToday = date === today
         const isPast = date < today
 
@@ -70,10 +71,20 @@ export function WeekBoard({
             }}
           >
             <div className={styles.dayHead}>
-              <h3 className={styles.dayName}>
-                {dayName(date)}
-              </h3>
-              <span className={styles.dayDate}>{monthDay(date)}</span>
+              <div className={styles.dayHeading}>
+                <h3 className={styles.dayName}>{dayName(date)}</h3>
+                <span className={styles.dayDate}>{monthDay(date)}</span>
+              </div>
+              {onlySlot ? (
+                <button
+                  type="button"
+                  className={styles.add}
+                  aria-label={`Add ${onlySlot.label.toLowerCase()} for ${dayName(date)}`}
+                  onClick={() => onAdd(date, onlySlot)}
+                >
+                  <Plus size={16} aria-hidden="true" /> Add
+                </button>
+              ) : null}
             </div>
 
             {daySlots.map((slot) => {
@@ -88,9 +99,10 @@ export function WeekBoard({
                   : meal.mealType === slot.type &&
                     daySlots.find((candidate) => candidate.type === meal.mealType)?.id === slot.id,
               )
+              if (onlySlot && !forType.length) return null
               return (
                 <div key={slot.id} className={styles.group}>
-                  {daySlots.length > 1 ? (
+                  {!onlySlot && forType.length > 0 ? (
                     <p className={styles.groupLabel}>{slot.label}</p>
                   ) : null}
 
@@ -165,17 +177,17 @@ export function WeekBoard({
                     )
                   })}
 
-                  <button
-                    type="button"
-                    className={styles.add}
-                    onClick={() => onAdd(date, slot)}
-                  >
-                    <Plus size={16} aria-hidden="true" />
-                    <span className="sr-only">
-                      Add {slot.label.toLowerCase()} for {dayName(date)}
-                    </span>
-                    <span aria-hidden="true">{forType.length ? 'Add another' : 'Add a meal'}</span>
-                  </button>
+                  {!onlySlot ? (
+                    <button
+                      type="button"
+                      className={styles.add}
+                      aria-label={`Add ${forType.length ? 'another ' : ''}${slot.label.toLowerCase()} for ${dayName(date)}`}
+                      onClick={() => onAdd(date, slot)}
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                      {forType.length ? 'Add another' : `Add ${slot.label.toLowerCase()}`}
+                    </button>
+                  ) : null}
                 </div>
               )
             })}

@@ -28,9 +28,20 @@
 
 .dayHead {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+
+.dayHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+}
+
+.dayHead > button {
+  flex: none;
 }
 
 .dayName {
@@ -117,7 +128,8 @@
 
 @container week (min-width: 570px) {
   .day {
-    grid-template-columns: 120px minmax(0, 1fr);
+    --day-name-width: 120px;
+    grid-template-columns: var(--day-name-width) minmax(0, 1fr);
     column-gap: var(--space-4);
   }
 
@@ -126,6 +138,12 @@
     grid-column: 1;
     grid-row: 1;
     justify-content: start;
+  }
+
+  .dayHead:only-child {
+    grid-column: 1 / -1;
+    grid-template-columns: var(--day-name-width) auto;
+    gap: var(--space-4);
   }
 
   .group {
