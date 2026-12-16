@@ -142,7 +142,7 @@ async function upgradeFromBaseline(base) {
   await chrome.evaluate('navigator.serviceWorker.ready.then(reg => reg.update()).then(() => true)')
   await chrome.evaluate('window.beforeShoppingUpdate = true')
   await chrome.click(button('Refresh'))
-  await chrome.wait(`!window.beforeShoppingUpdate && (${selector('input[aria-label="Add a grocery item"]')})`)
+  await chrome.wait(`!window.beforeShoppingUpdate && (${selector('input[aria-label="Add or find a grocery item"]')})`)
   await chrome.wait(status('List complete!'))
   assert.deepEqual(await readTable('recipes'), savedBefore)
   await chrome.click(button('Done (1)'))
@@ -156,22 +156,19 @@ async function shop() {
   await chrome.wait(status('50 left'))
   await chrome.wait(`(${row('Frozen peas')})?.closest('section')?.querySelector('h2')?.textContent.trim() === 'Frozen'`)
   assert.equal(await chrome.evaluate(`Boolean(${row('Broccolis')}) || Boolean(${row('Cilantros')})`), false)
-  const addField = selector('input[aria-label="Add a grocery item"]')
-  const findField = selector('input[aria-label="Find on list"]')
-  await chrome.fill(addField, 'Apples')
-  const addTop = await chrome.evaluate(`(${addField}).getBoundingClientRect().top`)
-  await chrome.click(button('Find on list'))
-  await chrome.wait(`document.activeElement === (${findField})`)
-  assert.equal(await chrome.evaluate(`Boolean(${addField})`), false)
-  assert.ok(Math.abs(await chrome.evaluate(`(${findField}).getBoundingClientRect().top`) - addTop) < 8)
-  await chrome.fill(findField, 'jalapeno')
-  await chrome.wait(row('Jalapeño'))
-  await chrome.wait(`!(${row('Yellow onion')})`)
-  await chrome.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
-  await chrome.wait(`document.activeElement === (${button('Find on list')})`)
-  assert.equal(await chrome.evaluate(`(${addField}).value`), 'Apples')
-  await chrome.click(button('Find on list'))
-  await chrome.click(button('Close search'))
+  const addField = selector('input[aria-label="Add or find a grocery item"]')
+  await chrome.fill(addField, 'jalapeno')
+  const options = selector('ul[aria-label="On your list"]')
+  const match = selector('ul[aria-label="On your list"] button')
+  await chrome.wait(`(${match})?.textContent.includes('Jalapeño')`)
+  assert.ok(await chrome.evaluate(`Boolean(${row('Yellow onion')})`), 'Finding an item keeps the list in place')
+  await chrome.click(match)
+  await chrome.wait(`document.activeElement?.closest('label')?.textContent.includes('Jalapeño')`)
+  await chrome.wait(`(${addField}).value === '' && !(${options})`)
+  await chrome.fill(addField, 'Tea bags')
+  await chrome.wait(`(${match})?.textContent.includes('Done')`)
+  await chrome.click(match)
+  await chrome.wait(`document.activeElement?.closest('label')?.textContent.includes('Tea bags')`)
 
   await chrome.click(button('Details for Lemons'))
   await chrome.fill(selector('dialog[open] input'), '4')
@@ -186,9 +183,9 @@ async function shop() {
     select.dispatchEvent(new Event('change', { bubbles: true }))
   }`)
   await chrome.wait("document.activeElement?.textContent.trim() === 'Dairy & Eggs'")
-  const addInput = selector('input[aria-label="Add a grocery item"]')
+  const addInput = addField
   await chrome.wait(`window.scrollY > 250 && (${addInput}).getBoundingClientRect().top < 70`)
-  await chrome.fill(selector('input[aria-label="Add a grocery item"]'), '2 apples, Honeycrisp')
+  await chrome.fill(addInput, '2 apples, Honeycrisp')
   await chrome.click(button('Add item'))
   await chrome.wait(status('51 left'))
   assert.ok(await chrome.evaluate('window.scrollY > 250'), 'Quick add keeps the current aisle in view')
@@ -475,6 +472,61 @@ async function checkOffline() {
   process.stdout.write('Offline reload and check-off passed. The saved recipe data survived merge and offline export.\n')
 }
 
+async function checkSimpleNavigation() {
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 320, height: 760, deviceScaleFactor: 1, mobile: true,
+  })
+  await chrome.evaluate("location.hash = '#/';")
+  await chrome.wait("document.querySelector('main h1')?.textContent === 'Today'")
+  await chrome.wait(status('Open shopping list'))
+  await chrome.wait("document.querySelectorAll('[role=status][aria-live=polite] > div').length <= 2")
+  if (artifactDir) {
+    await chrome.wait("document.querySelectorAll('[role=status][aria-live=polite] > div').length === 0")
+    await chrome.screenshot(join(artifactDir, 'today-preview.png'))
+  }
+  const bottomLinks = 'nav[aria-label="Main"]:not(aside nav) a'
+  assert.deepEqual(await chrome.evaluate(`[...document.querySelectorAll(${JSON.stringify(bottomLinks)})].map(a => a.innerText.trim())`),
+    ['Today', 'Recipes', 'Plan', 'Shop'])
+  const link = (label) => `[...document.querySelectorAll('main a')].find(a => a.getClientRects().length && a.textContent.trim() === ${JSON.stringify(label)})`
+  await chrome.click(link('Pick a recipe'))
+  const search = selector('input[aria-label="Search recipes"]')
+  await chrome.fill(search, 'synthetic shopping')
+  const card = selector(`main a[href="#/recipes/${recipe.id}"]`)
+  await chrome.wait(card)
+  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 320)
+  await chrome.click(button('Switch to picture view'))
+  await chrome.click(button('Switch to compact list'))
+  await chrome.click(button('Recipe tools'))
+  await chrome.click(button('Collections'))
+  await chrome.wait("document.querySelector('main h1')?.textContent === 'Collections'")
+  await chrome.click(button('← All recipes'))
+  await chrome.click(button('Add a recipe'))
+  await chrome.click(selector('dialog[open] a[href="#/import"]'))
+  await chrome.wait("location.hash === '#/import'")
+  await chrome.evaluate("location.hash = '#/more'")
+  await chrome.click(selector('main a[href="#/browser"]'))
+  await chrome.wait("location.hash === '#/browser'")
+  await chrome.evaluate(`location.hash = '#/plan/${week}'`)
+  await chrome.wait(status('Monday'))
+  const bounds = await chrome.evaluate(`(() => {
+    const days = [...new Set([...document.querySelectorAll('main ol > li > div > h3')].map(el => el.getBoundingClientRect().top))];
+    return { width: document.documentElement.scrollWidth, count: days.length };
+  })()`)
+  assert.deepEqual(bounds, { width: 320, count: 7 })
+  if (artifactDir) await chrome.screenshot(join(artifactDir, 'agenda-preview.png'))
+  await chrome.click(button('Plan tools'))
+  await chrome.click(button('Nutrition'))
+  await chrome.wait("document.querySelector('main h1')?.textContent === 'Nutrition'")
+  await chrome.click(button('← Week'))
+  await chrome.click(button('Plan tools'))
+  await chrome.click(button('History'))
+  await chrome.wait("document.querySelector('main h1')?.textContent === 'History'")
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: true,
+  })
+  process.stdout.write('Today, the compact recipe list, import, online browsing, and the vertical agenda passed at 320px.\n')
+}
+
 async function checkCookingRecovery() {
   const second = {
     ...recipe,
@@ -543,6 +595,60 @@ async function checkCookingRecovery() {
   process.stdout.write('Cooking recovered after extra key presses and missing recipe links, kept sessions separate, and resumed the planned meal and its timer offline.\n')
 }
 
+async function checkFirstRun(base) {
+  await chrome.close()
+  chrome = await openChrome(join(scratch, 'first-run'))
+  await chrome.send('Runtime.enable')
+  await chrome.send('Page.enable')
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 320, height: 760, deviceScaleFactor: 1, mobile: true,
+  })
+  await chrome.send('Page.navigate', { url: `${base}#/` })
+  await chrome.wait(status('Start with a recipe'))
+  await chrome.click(selector('main a[href="#/recipes?add=1"]'))
+  const manual = `[...document.querySelectorAll('dialog[open] a')].find(link => link.textContent.includes('Type it in'))`
+  await chrome.click(manual)
+  await chrome.wait("document.querySelector('main h1')?.textContent === 'New recipe'")
+  const details = selector('main details')
+  assert.equal(await chrome.evaluate(`(${details})?.open`), false)
+  await chrome.fill(selector('input#title'), 'Weeknight lemon pasta')
+  await chrome.fill(selector('textarea#ingredients'), '2 lemons\n1 lb pasta')
+  await chrome.fill(selector('textarea#instructions'), 'Cook the pasta and serve with lemon.')
+  await chrome.click(selector('main details summary'))
+  await chrome.fill(selector('textarea#notes'), 'Save some pasta water.')
+  await chrome.click(selector('main details summary'))
+  await chrome.click(button('Save recipe'))
+  await chrome.wait("document.querySelector('main h1')?.textContent === 'Weeknight lemon pasta'")
+  assert.equal((await readTable('recipes'))[0].notes, 'Save some pasta water.')
+  await chrome.click(button('Grocery list'))
+  await chrome.click(button('Add 2 ingredients'))
+  await chrome.click(button('View list'))
+  await chrome.wait(status('2 left'))
+  await chrome.wait(row('Lemons'))
+  await chrome.click(row('Lemons'))
+  await chrome.wait(status('1 left'))
+  await reload()
+  await chrome.wait(status('1 left'))
+  await chrome.click(button('Done (1)'))
+  await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
+  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 320)
+  assert.deepEqual(chrome.exceptions, [])
+  await chrome.evaluate("location.hash = '#/settings'")
+  const library = Array.from({ length: 61 }, (_, index) => ({
+    ...recipe, id: `list-recipe-${index}`, title: `Sample recipe ${index + 1}`,
+    ingredients: [], instructions: [],
+  }))
+  await importBackup({ ...fixture, data: { recipes: library } })
+  await waitFor(async () => (await readTable('recipes')).length === 62, 'a library larger than one page')
+  await chrome.evaluate("location.hash = '#/recipes'")
+  const cardCount = "document.querySelectorAll('main ul > li > article a[href^=\"#/recipes/\"]').length"
+  await chrome.wait(`(${cardCount}) === 60`)
+  await chrome.click(button('Show 2 more'))
+  await chrome.wait(`(${cardCount}) === 62`)
+  process.stdout.write('The compact recipe list showed every recipe in a library larger than one page.\n')
+  process.stdout.write('Fresh 320px install saved a recipe, added its groceries, and kept a check-off after reload.\n')
+}
+
 try {
   await prepareBuilds()
   const base = await serveBuilds()
@@ -562,9 +668,13 @@ try {
   await checkPinnedPreview()
   await checkNarrowLayout()
   await mergeOlderBackup()
+  await checkSimpleNavigation()
+  await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
+  await chrome.wait(status('52 left'))
   await checkOffline()
   await checkCookingRecovery()
   assert.deepEqual(chrome.exceptions, [])
+  await checkFirstRun(base)
 } catch (error) {
   if (chrome) {
     const diagnostics = await chrome.evaluate(`navigator.serviceWorker?.getRegistration().then(reg => ({

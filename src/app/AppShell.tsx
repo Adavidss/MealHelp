@@ -4,12 +4,8 @@ import {
   BookOpen,
   CalendarDays,
   ChefHat,
-  Download,
   Ellipsis,
-  Globe,
   Home,
-  Printer,
-  Settings as SettingsIcon,
   ShoppingCart,
 } from 'lucide-react'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
@@ -27,28 +23,14 @@ interface NavItem {
   end?: boolean
 }
 
-/**
- * Four sections and a More — the shape a recipe app settles into (Mela's tabs
- * are Recipes, Browser, Calendar, Shopping). Everything else is a view inside
- * one of them: Today sits at the top of Plan, History and Nutrition are Plan
- * views, Pantry is a Grocery view, Collections a Recipes view, and the recipe
- * databases live inside the Browser next to the web.
- */
 const PRIMARY_NAV: NavItem[] = [
-  { to: '/', label: 'Home', icon: Home, end: true },
+  { to: '/', label: 'Today', icon: Home, end: true },
   { to: '/recipes', label: 'Recipes', icon: BookOpen },
-  { to: '/browser', label: 'Browser', icon: Globe },
   { to: '/plan', label: 'Plan', icon: CalendarDays },
-  { to: '/grocery', label: 'Grocery', icon: ShoppingCart },
+  { to: '/grocery', label: 'Shop', icon: ShoppingCart },
 ]
 
-/** Desktop has room for the few things More holds. */
-const SECONDARY_NAV: NavItem[] = [
-  { to: '/import', label: 'Import', icon: Download },
-  { to: '/more', label: 'More', icon: Ellipsis },
-  { to: '/print', label: 'Print week', icon: Printer },
-  { to: '/settings', label: 'Settings', icon: SettingsIcon },
-]
+const DESKTOP_NAV = [...PRIMARY_NAV, { to: '/more', label: 'More', icon: Ellipsis }]
 
 /**
  * Cooking mode and the print sheet take over the screen: navigation would only
@@ -83,7 +65,10 @@ export function AppShell() {
 
   return (
     <div className={styles.shell}>
-      <a className={styles.skipLink} href="#main">
+      <a className={styles.skipLink} href="#main" onClick={(event) => {
+        event.preventDefault()
+        document.getElementById('main')?.focus()
+      }}>
         Skip to content
       </a>
 
@@ -94,7 +79,7 @@ export function AppShell() {
         </div>
         <nav aria-label="Main">
           <ul className={styles.sidebarList}>
-            {[...PRIMARY_NAV.filter((i) => i.to !== '/more'), ...SECONDARY_NAV].map(
+            {DESKTOP_NAV.map(
               (item) => (
                 <li key={item.to}>
                   <NavLink
@@ -114,7 +99,7 @@ export function AppShell() {
         </nav>
       </aside>
 
-      <main id="main" className={styles.main}>
+      <main id="main" tabIndex={-1} className={styles.main}>
         {/* Scoped to the page so a failing screen keeps the navigation below
             it usable, instead of taking the whole app down — and so a screen
             still being fetched does not take the navigation with it. */}

@@ -1,246 +1,112 @@
-import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import {
-  ChefHat,
-  Compass,
-  Dices,
-  Refrigerator,
-  Settings as SettingsIcon,
-  Sparkles,
-  Zap,
-} from 'lucide-react'
+import { ArrowRight, BookOpen, CalendarDays, ChefHat, Ellipsis, Plus, Refrigerator, ShoppingCart } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
-import { useQuickPlan } from '@/app/QuickPlanContext'
 import { db } from '@/db/database'
-import { pantryKeySet } from '@/db/pantry'
-import type { CookEvent, PlannedMeal, Recipe } from '@/models'
-import { MealCard } from '@/components/meal/MealCard'
-import { EmptyState } from '@/components/common/EmptyState'
-import { MoodChips } from '@/features/recipes/MoodChips'
-import { applyMood, moodById } from '@/features/recipes/moods'
-import { OnlineIdeas } from '@/features/discover/OnlineIdeas'
-import { SurpriseSheet } from '@/features/discover/SurpriseSheet'
-import { moodQuery } from '@/services/recipeDiscovery'
-import { StarterRecipesButton } from '@/features/recipes/StarterRecipesButton'
 import { mealTitle } from '@/features/planner/mealTitle'
-import { addDays, relativeDayLabel, startOfWeek, todayISO } from '@/utils/date'
 import { SyncNotice } from '@/features/sharing/SyncNotice'
+import { addDays, formatWeekRange, monthDay, relativeDayLabel, startOfWeek, todayISO } from '@/utils/date'
 import styles from './HomePage.module.css'
 
-/** How far ahead "coming up" reaches. A fortnight is a plan, not a preview. */
-const LOOKAHEAD_DAYS = 6
-
-/** Enough to scroll, not so many that the page never ends. */
-const FEED_SIZE = 24
-
-/** The mood's own word, for a heading that reads like the chip you tapped. */
-function moodLabel(moodId: string): string {
-  return moodById(moodId)?.label ?? 'More'
-}
-
-function greeting(): string {
-  const hour = new Date().getHours()
-  if (hour < 11) return 'Good morning'
-  if (hour < 17) return 'Good afternoon'
-  return 'Good evening'
-}
-
-/**
- * The food board.
- *
- * This is the front page as a wall of food rather than a dashboard: what you
- * are eating tonight at the size of a photograph, what is coming after it,
- * what is already in the fridge, and then a feed to browse and pick from. The
- * whole of Discover → Plan lives on this one screen — tap + on anything in the
- * feed and the day strip puts it on a night without leaving the page.
- */
 export function HomePage() {
   const { settings } = useSettings()
-  const { planMeal } = useQuickPlan()
   const today = todayISO()
-  const [mood, setMood] = useState<string>()
-  /** Bumped by "other ideas", so asking again asks differently. */
-  const [ideaAttempt, setIdeaAttempt] = useState(0)
-  const [surprising, setSurprising] = useState(false)
-
-  const recipes = useLiveQuery(() => db.recipes.toArray(), [], [] as Recipe[])
-  const pantryKeys = useLiveQuery(() => pantryKeySet(), [], new Set<string>())
-
-  const horizon = addDays(today, LOOKAHEAD_DAYS)
-  const upcomingMeals = useLiveQuery(
-    async () => {
-      const meals = await db.plannedMeals
-        .where('date')
-        .between(today, horizon, true, true)
-        .toArray()
-      return meals.sort((a, b) => a.date.localeCompare(b.date) || (a.order ?? 0) - (b.order ?? 0))
-    },
-    [today, horizon],
-    [] as PlannedMeal[],
-  )
-
-  const leftovers = useLiveQuery(
-    async () =>
-      (await db.cookEvents.toArray())
-        .filter((event) => event.remainingServings > 0)
-        .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, 6),
-    [],
-    [] as CookEvent[],
-  )
-
-  const recipesById = useMemo(
-    () => new Map((recipes ?? []).map((recipe) => [recipe.id, recipe])),
-    [recipes],
-  )
-
-  const tonight = (upcomingMeals ?? []).filter(
-    (meal) => meal.date === today && meal.kind !== 'skip',
-  )
-  const later = (upcomingMeals ?? []).filter((meal) => meal.date > today).slice(0, 8)
-
-  /**
-   * The feed leaves out what is already on the plan this week: a board that
-   * offers you tonight's dinner again is a board that has not been read.
-   */
-  const plannedIds = useMemo(
-    () => new Set((upcomingMeals ?? []).map((meal) => meal.recipeId).filter(Boolean) as string[]),
-    [upcomingMeals],
-  )
-
-  /** Everything matching the mood — the feed shows a slice, the dice use it all. */
-  const feedPool = useMemo(
-    () => applyMood((recipes ?? []).filter((recipe) => !plannedIds.has(recipe.id)), mood, { pantryKeys }),
-    [recipes, plannedIds, mood, pantryKeys],
-  )
-
-  const feed = useMemo(() => {
-    const library = (recipes ?? []).filter((recipe) => !plannedIds.has(recipe.id))
-    const chosen = applyMood(library, mood, { pantryKeys })
-    // No mood means "anything" — shuffled by nothing more clever than title
-    // order would put the same five recipes on top forever, so favourites and
-    // things not cooked lately lead instead.
-    const ordered = mood
-      ? chosen
-      : [...chosen].sort((a, b) => {
-          const score = (recipe: Recipe) =>
-            (recipe.favorite ? 2 : 0) + (recipe.timesCooked ? 0 : 1) + (recipe.rating ?? 0) / 5
-          return score(b) - score(a)
-        })
-    return ordered.slice(0, FEED_SIZE)
-  }, [recipes, plannedIds, mood, pantryKeys])
-
-  const libraryEmpty = recipes !== undefined && recipes.length === 0
   const weekStart = startOfWeek(today, settings.weekStartsOn)
+  const data = useLiveQuery(() => db.transaction('r', [db.plannedMeals, db.recipes, db.cookEvents], async () => {
+    const meals = (await db.plannedMeals.where('date').between(today, addDays(today, 6), true, true).toArray())
+      .filter((meal) => meal.kind !== 'skip')
+      .sort((a, b) => a.date.localeCompare(b.date) || (a.order ?? 0) - (b.order ?? 0))
+    const recipeIds = [...new Set(meals.flatMap((meal) => meal.recipeId ? [meal.recipeId] : []))]
+    const recipes = await db.recipes.bulkGet(recipeIds)
+    const leftovers = await db.cookEvents.orderBy('date').reverse().filter((event) => event.remainingServings > 0).limit(6).toArray()
+    return {
+      today: meals.filter((meal) => meal.date === today),
+      upcoming: meals.filter((meal) => meal.date > today).slice(0, 6),
+      recipes,
+      leftovers,
+      hasRecipes: await db.recipes.count() > 0,
+    }
+  }), [today])
+  const recipes = new Map(data?.recipes.flatMap((recipe) => recipe ? [[recipe.id, recipe] as const] : []))
 
   return (
-    <div className={`page ${styles.board}`}>
-      <header className={styles.top}>
+    <div className={`page ${styles.home}`}>
+      <header className="page-header">
         <div>
-          <p className={styles.greeting}>{greeting()}</p>
-          <h1 className={styles.date}>{relativeDayLabel(today)}</h1>
+          <h1 className="page-title">Today</h1>
+          <p className="page-subtitle">{monthDay(today)}</p>
         </div>
-        <Link to="/more" className={styles.gear} aria-label="More and settings">
-          <SettingsIcon size={19} aria-hidden="true" />
+        <Link to="/more" className="btn btn-secondary btn-icon" aria-label="More and settings">
+          <Ellipsis size={20} aria-hidden="true" />
         </Link>
       </header>
 
-      {/* Only ever visible when syncing has been failing for a while. */}
       <SyncNotice />
 
-      {libraryEmpty ? (
-        <EmptyState
-          title="Let's fill the board"
-          description="Add a few recipes and MealHelp turns them into a week, a shopping list and something to cook tonight."
-        >
-          <StarterRecipesButton />
-          <Link to="/browser" className="btn btn-secondary">
-            Find recipes online
-          </Link>
-        </EmptyState>
-      ) : null}
-
-      {tonight.length ? (
-        <section aria-label="Tonight">
-          {tonight.map((meal) => {
-            const recipe = meal.recipeId ? recipesById.get(meal.recipeId) : undefined
-            if (!recipe) {
+      <section className={styles.today} aria-label="Meals today">
+        {!data ? (
+          <p className="muted" role="status">Loading today’s meals…</p>
+        ) : data.today.length ? (
+          <ul className={styles.meals}>
+            {data.today.map((meal) => {
+              const recipe = meal.recipeId ? recipes.get(meal.recipeId) : undefined
               return (
-                <article key={meal.id} className={styles.plainTonight}>
-                  <p className={styles.eyebrow}>Tonight</p>
-                  <h2>{mealTitle(meal, undefined)}</h2>
-                </article>
+                <li key={meal.id} className={styles.meal}>
+                  <div>
+                    <p className={styles.mealType}>{meal.kind === 'leftover' ? 'Leftovers' : meal.mealType}</p>
+                    <h2>{recipe ? <Link to={`/recipes/${recipe.id}`}>{recipe.title}</Link> : mealTitle(meal)}</h2>
+                  </div>
+                  {recipe && meal.kind === 'recipe' ? (
+                    <Link
+                      to={`/recipes/${recipe.id}/cook?${new URLSearchParams({
+                        servings: String(meal.servings ?? recipe.servings ?? settings.defaultServings),
+                        plannedMeal: meal.id,
+                      })}`}
+                      className="btn btn-primary"
+                    >
+                      <ChefHat size={17} aria-hidden="true" /> Cook
+                    </Link>
+                  ) : null}
+                </li>
               )
-            }
-            return (
-              <MealCard
-                key={meal.id}
-                recipe={recipe}
-                size="hero"
-                to={`/recipes/${recipe.id}`}
-                eyebrow={meal.kind === 'leftover' ? '↻ Tonight — leftovers' : 'Tonight'}
-              >
-                <div className={styles.heroActions}>
-                  <Link
-                    to={`/recipes/${recipe.id}/cook?servings=${meal.servings ?? recipe.servings ?? 4}&plannedMeal=${meal.id}`}
-                    className="btn btn-primary"
-                    onClick={(event) => event.stopPropagation()}
-                  >
-                    <ChefHat size={17} aria-hidden="true" />
-                    {meal.kind === 'leftover' ? 'Open recipe' : 'Start cooking'}
-                  </Link>
-                </div>
-              </MealCard>
-            )
-          })}
-        </section>
-      ) : !libraryEmpty ? (
-        <section className={styles.nothingTonight}>
-          <div>
-            <p className={styles.eyebrow}>Tonight</p>
-            <h2 className={styles.nothingTitle}>Nothing planned</h2>
-            <p className="text-sm muted">Pick something from the board, or let MealHelp fill the week.</p>
-          </div>
-          <div className="row-tight">
-            <Link to={`/plan-week?week=${weekStart}&quick=1`} className="btn btn-primary">
-              <Zap size={16} aria-hidden="true" />
-              Plan it for me
+            })}
+          </ul>
+        ) : (
+          <div className={styles.empty}>
+            <h2>{data.hasRecipes ? 'Nothing planned today' : 'Start with a recipe'}</h2>
+            <p>{data.hasRecipes ? 'Pick a recipe or add a meal to your week.' : 'Save a recipe you already make, or try one from the starter library.'}</p>
+            <Link to={data.hasRecipes ? '/recipes' : '/recipes?add=1'} className="btn btn-primary">
+              {data.hasRecipes ? <BookOpen size={17} aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}
+              {data.hasRecipes ? 'Pick a recipe' : 'Add a recipe'}
             </Link>
           </div>
-        </section>
-      ) : null}
+        )}
+      </section>
 
-      {later.length ? (
+      <div className={styles.shortcuts}>
+        <Link to={`/plan/${weekStart}`}>
+          <CalendarDays size={19} aria-hidden="true" />
+          <span><strong>Plan this week</strong><small>{formatWeekRange(weekStart)}</small></span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+        <Link to={`/grocery?week=${weekStart}`}>
+          <ShoppingCart size={19} aria-hidden="true" />
+          <span><strong>Open shopping list</strong><small>{formatWeekRange(weekStart)}</small></span>
+          <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      </div>
+
+      {data?.upcoming.length ? (
         <section>
-          <div className={styles.rowHead}>
-            <h2 className={styles.rowTitle}>Coming up</h2>
-            <Link to="/plan" className={styles.seeAll}>
-              The week
-            </Link>
-          </div>
-          <ul className={styles.carousel}>
-            {later.map((meal) => {
-              const recipe = meal.recipeId ? recipesById.get(meal.recipeId) : undefined
+          <h2 className={styles.sectionTitle}>Coming up</h2>
+          <ul className={styles.agenda}>
+            {data.upcoming.map((meal) => {
+              const recipe = meal.recipeId ? recipes.get(meal.recipeId) : undefined
+              const title = mealTitle(meal, recipe)
               return (
-                <li key={meal.id} className={styles.carouselItem}>
-                  {recipe ? (
-                    <MealCard
-                      recipe={recipe}
-                      size="slot"
-                      to={`/recipes/${recipe.id}`}
-                      eyebrow={
-                        meal.kind === 'leftover'
-                          ? `↻ ${relativeDayLabel(meal.date, today)}`
-                          : relativeDayLabel(meal.date, today)
-                      }
-                    />
-                  ) : (
-                    <article className={styles.plainSlot}>
-                      <p className={styles.eyebrow}>{relativeDayLabel(meal.date, today)}</p>
-                      <strong>{mealTitle(meal, undefined)}</strong>
-                    </article>
-                  )}
+                <li key={meal.id}>
+                  <span>{relativeDayLabel(meal.date, today)}</span>
+                  {recipe ? <Link to={`/recipes/${recipe.id}`}>{title}</Link> : <strong>{title}</strong>}
                 </li>
               )
             })}
@@ -248,99 +114,18 @@ export function HomePage() {
         </section>
       ) : null}
 
-      {leftovers?.length ? (
-        <section>
-          <div className={styles.rowHead}>
-            <h2 className={styles.rowTitle}>
-              <Refrigerator size={16} aria-hidden="true" />
-              In the fridge
-            </h2>
-          </div>
-          <ul className={styles.fridge}>
-            {leftovers.map((event) => (
+      {data?.leftovers.length ? (
+        <details className={styles.fridge}>
+          <summary><Refrigerator size={17} aria-hidden="true" /> In the fridge</summary>
+          <ul className={styles.agenda}>
+            {data.leftovers.map((event) => (
               <li key={event.id}>
-                <Link to={`/recipes/${event.recipeId}`} className={styles.fridgeChip}>
-                  <span>{event.recipeTitle}</span>
-                  <strong>{event.remainingServings}</strong>
-                </Link>
+                <span>{event.remainingServings} {event.remainingServings === 1 ? 'serving' : 'servings'}</span>
+                <Link to={`/recipes/${event.recipeId}`}>{event.recipeTitle}</Link>
               </li>
             ))}
           </ul>
-        </section>
-      ) : null}
-
-      {!libraryEmpty ? (
-        <section>
-          <div className={styles.rowHead}>
-            <h2 className={styles.rowTitle}>
-              <Compass size={16} aria-hidden="true" />
-              What sounds good?
-            </h2>
-            <div className={styles.rowActions}>
-              <button
-                type="button"
-                className={styles.surprise}
-                onClick={() => setSurprising(true)}
-              >
-                <Dices size={15} aria-hidden="true" />
-                Surprise me
-              </button>
-              <Link to="/recipes" className={styles.seeAll}>
-                All recipes
-              </Link>
-            </div>
-          </div>
-
-          <MoodChips value={mood} onChange={setMood} recipes={recipes ?? []} pantryKeys={pantryKeys} />
-
-          {feed.length ? (
-            <ul className={styles.feed}>
-              {feed.map((recipe) => (
-                <li key={recipe.id}>
-                  <MealCard
-                    recipe={recipe}
-                    to={`/recipes/${recipe.id}`}
-                    onPlan={planMeal}
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={styles.feedEmpty}>
-              Nothing in your recipes fits that right now — have a look at what the
-              recipe databases suggest.
-            </p>
-          )}
-
-          {/*
-            The moods narrow your own shelf; this asks the same loose question
-            of the wider world. Same tap, more food — and nothing is fetched
-            until it is pressed.
-          */}
-          <OnlineIdeas
-            title={mood ? `${moodLabel(mood)} ideas from the web` : 'Ideas from the web'}
-            blurb="Free recipe databases — save anything you like and it becomes yours"
-            query={moodQuery(mood, ideaAttempt)}
-            onAnother={() => setIdeaAttempt((current) => current + 1)}
-            excludeTitles={(recipes ?? []).map((recipe) => recipe.title)}
-          />
-        </section>
-      ) : null}
-
-      <SurpriseSheet
-        open={surprising}
-        // Whatever the mood chips have narrowed to, so a surprise still
-        // respects the one loose preference you did express.
-        pool={feedPool}
-        poolLabel={mood ? `${moodLabel(mood).toLowerCase()} recipes` : 'your recipes'}
-        onClose={() => setSurprising(false)}
-      />
-
-      {!libraryEmpty ? (
-        <p className={styles.footNote}>
-          <Sparkles size={14} aria-hidden="true" />
-          Tap <strong>+</strong> on any meal to put it on a day.
-        </p>
+        </details>
       ) : null}
     </div>
   )

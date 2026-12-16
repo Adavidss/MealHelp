@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   ChevronDown,
   ChevronUp,
   ClipboardPaste,
   Globe,
+  Ellipsis,
   LayoutGrid,
   Link2,
   List,
@@ -24,7 +25,6 @@ import type { CookingMethod, Recipe } from '@/models'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
 import { SearchField } from '@/components/common/SearchField'
-import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { useSectionTab } from '@/app/useSectionTab'
 import { CollectionsView } from '@/features/collections/CollectionsPage'
 import { WhatCanIMakeView } from './WhatCanIMakePage'
@@ -66,9 +66,17 @@ export function RecipeLibraryPage() {
   const [characteristics, setCharacteristics] = useState<string[]>([])
   const [filters, setFilters] = useState<RecipeFilters>({})
   const [sort, setSort] = useState<RecipeSort>('recent')
-  const [view, setView] = useState<'gallery' | 'list'>('gallery')
+  const [view, setView] = useState<'gallery' | 'list'>('list')
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [addOpen, setAddOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const addOpen = searchParams.get('add') === '1'
+  const setAddOpen = (open: boolean) => setSearchParams((current) => {
+    const next = new URLSearchParams(current)
+    if (open) next.set('add', '1')
+    else next.delete('add')
+    return next
+  }, { replace: true })
+  const [recipeToolsOpen, setRecipeToolsOpen] = useState(false)
   const [mood, setMood] = useState<string>()
   /** Which favourite the "more like this" shelf is currently asking about. */
   const [favoriteIdea, setFavoriteIdea] = useState(0)
@@ -122,6 +130,8 @@ export function RecipeLibraryPage() {
   const [shown, setShown] = useState(PAGE_SIZE)
   // Any change to what is being asked for starts the count again.
   useEffect(() => setShown(PAGE_SIZE), [query, mood, characteristics, filters, sort, tab])
+
+  const filterCount = (filters.methods?.length ?? 0) + (filters.tags?.length ?? 0) + characteristics.length + Number(Boolean(mood))
 
   const visiblePhotos = withPhotos.slice(0, shown)
   const hiddenByPaging = withPhotos.length - visiblePhotos.length
@@ -178,14 +188,14 @@ export function RecipeLibraryPage() {
   const addMenu = (
     <Modal open={addOpen} title="Add a recipe" onClose={() => setAddOpen(false)}>
       <div className={styles.addMenu}>
-        <Link to="/browser" className={styles.addOption} onClick={() => setAddOpen(false)}>
+        <Link to="/browser" className={styles.addOption}>
           <Globe size={20} aria-hidden="true" />
           <span>
             <strong>Find it online</strong>
             <small>Search the web or the recipe databases, then tap Add</small>
           </span>
         </Link>
-        <Link to="/import" className={styles.addOption} onClick={() => setAddOpen(false)}>
+        <Link to="/import" className={styles.addOption}>
           <Link2 size={20} aria-hidden="true" />
           <span>
             <strong>Import from a link</strong>
@@ -196,7 +206,6 @@ export function RecipeLibraryPage() {
           to="/recipes/new"
           state={{ paste: true }}
           className={styles.addOption}
-          onClick={() => setAddOpen(false)}
         >
           <ClipboardPaste size={20} aria-hidden="true" />
           <span>
@@ -204,7 +213,7 @@ export function RecipeLibraryPage() {
             <small>From a message or a note — MealHelp fills the form</small>
           </span>
         </Link>
-        <Link to="/recipes/new" className={styles.addOption} onClick={() => setAddOpen(false)}>
+        <Link to="/recipes/new" className={styles.addOption}>
           <PencilLine size={20} aria-hidden="true" />
           <span>
             <strong>Type it in</strong>
@@ -218,18 +227,42 @@ export function RecipeLibraryPage() {
     </Modal>
   )
 
-  const tabs = (
-    <SegmentedTabs
-      tabs={[
-        { id: 'all', label: 'All', count: recipes.length || undefined },
-        { id: 'favorites', label: 'Favourites', count: favorites.length || undefined },
-        { id: 'collections', label: 'Collections' },
-        { id: 'make', label: 'What can I make?' },
-      ]}
-      value={tab}
-      onChange={setTab}
-      label="Recipe views"
-    />
+  const tools = recipeToolsOpen ? (
+    <Modal open title="Recipe tools" onClose={() => setRecipeToolsOpen(false)}>
+      <div className={styles.recipeTools}>
+        {([
+          ['all', 'All recipes'],
+          ['favorites', 'Favourites'],
+          ['collections', 'Collections'],
+          ['make', 'What can I make?'],
+        ] as const).filter(([id]) => id !== tab).map(([id, label]) => (
+          <button key={id} type="button" className="btn btn-secondary" onClick={() => {
+            setRecipeToolsOpen(false)
+            setTab(id)
+          }}>{label}</button>
+        ))}
+        <Link to="/browser" className="btn btn-secondary">Find recipes online</Link>
+        {tab === 'all' && results.length ? (
+          <button type="button" className="btn btn-secondary" onClick={() => {
+            setRecipeToolsOpen(false)
+            setSurprising(true)
+          }}>
+            <Dices size={16} aria-hidden="true" /> Surprise me
+          </button>
+        ) : null}
+      </div>
+    </Modal>
+  ) : null
+
+  const headerActions = (
+    <div className="row-tight">
+      <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)} aria-label="Add a recipe">
+        <Plus size={17} aria-hidden="true" /> Add
+      </button>
+      <button type="button" className="btn btn-secondary btn-icon" aria-label="Recipe tools" aria-haspopup="dialog" onClick={() => setRecipeToolsOpen(true)}>
+        <Ellipsis size={20} aria-hidden="true" />
+      </button>
+    </div>
   )
 
   if (tab !== 'all') {
@@ -245,27 +278,20 @@ export function RecipeLibraryPage() {
         <header className="page-header">
           <div>
             <h1 className="page-title">{heading}</h1>
-            {tab === 'favorites' ? (
-              <p className="page-subtitle">
-                The ones you keep coming back to
-              </p>
-            ) : null}
           </div>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setAddOpen(true)}>
-            <Plus size={16} aria-hidden="true" />
-            Add
-          </button>
+          {headerActions}
         </header>
-        <div className={styles.tabRow}>{tabs}</div>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTab('all')}>← All recipes</button>
 
         {tab === 'favorites' ? (
           favorites.length ? (
             <>
-              <ul className={styles.gallery}>
+              <ul className={styles.list}>
                 {favorites.map((recipe: Recipe) => (
                   <li key={recipe.id}>
                     <MealCard
                       recipe={recipe}
+                      size="compact"
                       to={`/recipes/${recipe.id}`}
                       onToggleFavorite={(entry) => void toggleFavorite(entry.id)}
                       onPlan={planMeal}
@@ -303,6 +329,7 @@ export function RecipeLibraryPage() {
         ) : (
           <WhatCanIMakeView />
         )}
+        {tools}
         {addMenu}
       </div>
     )
@@ -314,30 +341,8 @@ export function RecipeLibraryPage() {
         <div>
           <h1 className="page-title">Recipes</h1>
         </div>
-        <div className="row-tight">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setSurprising(true)}
-            disabled={results.length === 0}
-            aria-label="Surprise me"
-          >
-            <Dices size={16} aria-hidden="true" />
-            <span className="hide-narrow">Surprise me</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => setAddOpen(true)}
-            aria-label="Add a recipe"
-          >
-            <Plus size={16} aria-hidden="true" />
-            <span className="hide-narrow">Add</span>
-          </button>
-        </div>
+        {headerActions}
       </header>
-
-      <div className={styles.tabRow}>{tabs}</div>
 
       {recipes.length > 0 ? (
         <>
@@ -345,18 +350,18 @@ export function RecipeLibraryPage() {
             <SearchField
               value={query}
               onChange={setQuery}
-              placeholder="Search recipes, ingredients, tags…"
+              placeholder="Search recipes"
               label="Search recipes"
             />
             <button
               type="button"
               className="btn btn-secondary btn-icon"
               onClick={() => setFiltersOpen(true)}
-              aria-label={`More filters${advancedCount ? `, ${advancedCount} active` : ''}`}
+              aria-label={`Filters${filterCount ? `, ${filterCount} active` : ''}`}
             >
               <SlidersHorizontal size={18} aria-hidden="true" />
-              {advancedCount ? (
-                <span className={styles.badge}>{advancedCount}</span>
+              {filterCount ? (
+                <span className={styles.badge}>{filterCount}</span>
               ) : null}
             </button>
             <button
@@ -385,17 +390,6 @@ export function RecipeLibraryPage() {
               {results.length} of {recipes.length} recipes
             </p>
           ) : null}
-
-          <FilterRail
-            mood={mood}
-            onMoodChange={setMood}
-            characteristics={characteristics}
-            onCharacteristicsChange={setCharacteristics}
-            moodRecipes={searched}
-            characteristicRecipes={inMood}
-            pantryKeys={pantryKeys}
-          />
-
 
           {results.length === 0 ? (
             <EmptyState
@@ -499,49 +493,47 @@ export function RecipeLibraryPage() {
               ) : null}
             </>
           ) : (
-            <ul className={styles.list}>
-              {results.slice(0, shown).map((recipe: Recipe) => (
-                <li key={recipe.id}>
-                  <MealCard
-                    recipe={recipe}
-                    size="compact"
-                    to={`/recipes/${recipe.id}`}
-                    onToggleFavorite={(r) => void toggleFavorite(r.id)}
-                    onPlan={planMeal}
-                  />
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className={styles.list}>
+                {results.slice(0, shown).map((recipe: Recipe) => (
+                  <li key={recipe.id}>
+                    <MealCard
+                      recipe={recipe}
+                      size="compact"
+                      to={`/recipes/${recipe.id}`}
+                      onToggleFavorite={(r) => void toggleFavorite(r.id)}
+                      onPlan={planMeal}
+                    />
+                  </li>
+                ))}
+              </ul>
+              {results.length > shown ? (
+                <button type="button" className={`btn btn-secondary ${styles.showMore}`} onClick={() => setShown((count) => count + PAGE_SIZE)}>
+                  Show {Math.min(PAGE_SIZE, results.length - shown)} more
+                </button>
+              ) : null}
+            </>
           )}
         </>
       ) : (
         <EmptyState
           title="Save your first recipe"
-          description="Find one online, import from a link, add your own, or start from a handful MealHelp ships with."
+          description="Paste a link, type a recipe, or try the starter recipes."
         >
-          <Link to="/browser" className="btn btn-primary">
-            Find recipes online
-          </Link>
-          <Link to="/import" className="btn btn-secondary">
-            Import from a link
-          </Link>
-          <Link to="/recipes/new" className="btn btn-secondary">
-            Add manually
-          </Link>
-          <StarterRecipesButton />
+          <button type="button" className="btn btn-primary" onClick={() => setAddOpen(true)}>Add a recipe</button>
         </EmptyState>
       )}
 
       <Modal
         open={filtersOpen}
-        title="More filters"
+        title="Filter recipes"
         onClose={() => setFiltersOpen(false)}
         footer={
           <>
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => setFilters({})}
+              onClick={() => { setFilters({}); setCharacteristics([]); setMood(undefined) }}
             >
               Clear
             </button>
@@ -555,6 +547,16 @@ export function RecipeLibraryPage() {
           </>
         }
       >
+        <FilterRail
+          mood={mood}
+          onMoodChange={setMood}
+          characteristics={characteristics}
+          onCharacteristicsChange={setCharacteristics}
+          moodRecipes={searched}
+          characteristicRecipes={inMood}
+          pantryKeys={pantryKeys}
+        />
+
         <div className="field">
           <span className="field-label">Order</span>
           <label className={styles.sortLabel}>
@@ -620,6 +622,7 @@ export function RecipeLibraryPage() {
         ) : null}
       </Modal>
 
+      {tools}
       {addMenu}
 
       <SurpriseSheet

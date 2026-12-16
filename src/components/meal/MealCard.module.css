@@ -360,8 +360,7 @@
 
 .compact .title {
   font-size: 0.92rem;
-  -webkit-line-clamp: 1;
-  line-clamp: 1;
+  overflow-wrap: anywhere;
 }
 
 .compact .action {

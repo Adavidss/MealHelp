@@ -163,3 +163,21 @@
   font-weight: 500;
   color: var(--ink-faint);
 }
+
+.optional {
+  border-block: 1px solid var(--line);
+}
+
+.optional summary {
+  min-height: var(--tap);
+  padding: var(--space-3) 0;
+  color: var(--ink);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.optionalFields {
+  display: grid;
+  gap: var(--space-4);
+  padding-block: var(--space-2) var(--space-4);
+}

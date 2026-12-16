@@ -20,18 +20,6 @@ interface PlanRailProps {
 /** Enough to scroll a while without rendering the whole library. */
 const RAIL_SIZE = 30
 
-/**
- * Discovery beside the week, on a screen wide enough for both.
- *
- * On a phone, finding a meal and planning it are two screens because there is
- * only room for one at a time. A desktop has room for both, and the whole
- * point of the board is that choosing and placing are the same gesture — so
- * the week sits on the left and the food to fill it on the right. Tapping a
- * card raises the same day strip everything else uses.
- *
- * Deliberately hidden below 1100px rather than reflowed: squeezed to half a
- * tablet it would take the week's space and give nothing back.
- */
 export function PlanRail({ usedRecipeIds, onPick }: PlanRailProps) {
   const recipes = useLiveQuery(() => db.recipes.toArray(), [], [] as Recipe[])
   const pantryKeys = useLiveQuery(() => pantryKeySet(), [], new Set<string>())
@@ -50,7 +38,9 @@ export function PlanRail({ usedRecipeIds, onPick }: PlanRailProps) {
       .slice(0, RAIL_SIZE)
   }, [recipes, query, mood, pantryKeys, used])
 
-  if (!recipes?.length) return null
+  if (!recipes?.length) {
+    return <p className="muted">Add a recipe to your library to get ideas here. <Link to="/recipes?add=1">Add a recipe</Link></p>
+  }
 
   return (
     <aside className={styles.rail} aria-label="Recipes to add">

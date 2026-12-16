@@ -3,6 +3,7 @@ import {
   Activity,
   ChevronRight,
   Download,
+  Globe,
   History as HistoryIcon,
   Library,
   Package,
@@ -12,6 +13,12 @@ import {
 import styles from './MorePage.module.css'
 
 const LINKS = [
+  {
+    to: '/browser',
+    label: 'Find recipes online',
+    description: 'Browse websites and recipe databases',
+    icon: Globe,
+  },
   {
     to: '/plan?tab=nutrition',
     label: 'Nutrition',
@@ -56,7 +63,6 @@ const LINKS = [
   },
 ]
 
-/** The phone's overflow menu. Desktop shows all of this in the sidebar instead. */
 export function MorePage() {
   return (
     <div className="page">
@@ -82,8 +88,7 @@ export function MorePage() {
       </ul>
 
       <p className={styles.footer}>
-        MealHelp keeps everything on this device. Export a backup from Settings if
-        you want a copy.
+        Export a copy of your recipes from Settings.
       </p>
     </div>
   )

@@ -19,22 +19,6 @@ interface WeekBoardProps {
   onMove: (mealId: string, date: string, slot: MealSlotConfig) => void
 }
 
-/**
- * The week as seven pictures.
- *
- * A seven-column grid of text rows is a spreadsheet, and nobody looks forward
- * to a spreadsheet. Each day here is a card whose face is the food, so the
- * week can be read at a glance and a gap looks like a gap.
- *
- * Two relationships are drawn rather than described. A leftover night carries
- * the same photograph as the night that cooked it and is marked "↻ From
- * Monday"; the cooking night is marked with the nights it feeds. That is the
- * whole leftovers system, visible without a word of explanation.
- *
- * Meal types stay out of the way: with one type — dinner, for nearly everyone
- * — a day is one card. Turn breakfast and lunch on and the day splits into
- * labelled rows only then.
- */
 export function WeekBoard({
   dates,
   mealsByDate,
@@ -87,8 +71,7 @@ export function WeekBoard({
           >
             <div className={styles.dayHead}>
               <h3 className={styles.dayName}>
-                <span className={styles.dayLong}>{dayName(date)}</span>
-                <span className={styles.dayShort}>{dayNameShort(date)}</span>
+                {dayName(date)}
               </h3>
               <span className={styles.dayDate}>{monthDay(date)}</span>
             </div>
@@ -118,15 +101,11 @@ export function WeekBoard({
 
                     if (!recipe) {
                       return (
-                        <article
+                        <button
+                          type="button"
                           key={meal.id}
                           className={styles.plain}
                           onClick={() => onOpenMeal(meal)}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter') onOpenMeal(meal)
-                          }}
-                          role="button"
-                          tabIndex={0}
                         >
                           {meal.kind === 'eating-out' ? (
                             <Store size={16} aria-hidden="true" />
@@ -134,7 +113,7 @@ export function WeekBoard({
                             <Utensils size={16} aria-hidden="true" />
                           )}
                           <span>{mealTitle(meal, undefined)}</span>
-                        </article>
+                        </button>
                       )
                     }
 
@@ -151,7 +130,7 @@ export function WeekBoard({
                       >
                         <MealCard
                           recipe={recipe}
-                          size="slot"
+                          size="compact"
                           onSelect={() => onOpenMeal(meal)}
                           className={meal.kind === 'leftover' ? styles.leftoverCard : undefined}
                           eyebrow={
@@ -188,7 +167,7 @@ export function WeekBoard({
 
                   <button
                     type="button"
-                    className={`${styles.add} ${forType.length ? '' : styles.addEmpty}`}
+                    className={styles.add}
                     onClick={() => onAdd(date, slot)}
                   >
                     <Plus size={16} aria-hidden="true" />

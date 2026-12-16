@@ -148,7 +148,10 @@ export function RecipeEditPage() {
   // Opened from "Enter it" on a recipe page: land on the nutrition fields.
   useEffect(() => {
     if (!focusNutrition || loading) return
-    document.getElementById('nutrition-section')?.scrollIntoView({ block: 'start' })
+    const section = document.getElementById('nutrition-section')
+    const details = section?.closest('details')
+    if (details) details.open = true
+    section?.scrollIntoView({ block: 'start' })
   }, [focusNutrition, loading])
 
   const estimate = () => {
@@ -399,12 +402,8 @@ export function RecipeEditPage() {
                 onClick={() => setPasteOpen(true)}
               >
                 <ClipboardPaste size={15} aria-hidden="true" />
-                Paste a recipe to fill this in
+                Paste recipe text
               </button>
-              <span className="text-sm faint">
-                From a message, a note, anywhere — MealHelp sorts out the ingredients and
-                steps.
-              </span>
             </div>
           )}
         </section>
@@ -532,295 +531,302 @@ export function RecipeEditPage() {
         />
       </div>
 
-      <div className="field">
-        <span className="field-label">How it's cooked</span>
-        <div className="row-tight">
-          {COOKING_METHODS.map((method) => (
-            <button
-              key={method}
-              type="button"
-              className="chip chip-button"
-              aria-pressed={form.cookingMethods.includes(method)}
-              onClick={() => set('cookingMethods', toggleIn(form.cookingMethods, method))}
-            >
-              {COOKING_METHOD_LABELS[method]}
-            </button>
-          ))}
-        </div>
-        {suggestedMethods.length ? (
-          <span className={`field-hint ${styles.suggestRow}`}>
-            <Sparkles size={13} aria-hidden="true" />
-            Reads like{' '}
-            {suggestedMethods.map((method) => COOKING_METHOD_LABELS[method]).join(' · ')}.
-            <button
-              type="button"
-              className={styles.suggestApply}
-              onClick={() =>
-                set('cookingMethods', [...form.cookingMethods, ...suggestedMethods])
-              }
-            >
-              Use {suggestedMethods.length === 1 ? 'that' : 'those'}
-            </button>
-          </span>
-        ) : null}
-      </div>
-
-      <div className="field">
-        <span className="field-label">Meal</span>
-        <div className="row-tight">
-          {MEAL_TYPES.map((mealType) => (
-            <button
-              key={mealType}
-              type="button"
-              className="chip chip-button"
-              aria-pressed={form.mealTypes.includes(mealType)}
-              onClick={() => set('mealTypes', toggleIn(form.mealTypes, mealType))}
-            >
-              {MEAL_TYPE_LABELS[mealType]}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="field">
-        <label className="field-label" htmlFor="tags">
-          Tags
-        </label>
-        <input
-          id="tags"
-          className="input"
-          value={form.tags}
-          onChange={(event) => set('tags', event.target.value)}
-          placeholder="easy, cheap, bulk"
-        />
-      </div>
-
-      <div className="field">
-        <label className="field-label" htmlFor="notes">
-          Notes
-        </label>
-        <textarea
-          id="notes"
-          className="textarea"
-          value={form.notes}
-          onChange={(event) => set('notes', event.target.value)}
-          placeholder="Use less salt next time. Works better at 8 hours on low."
-        />
-      </div>
-
-      <div className="field">
-        <span className="field-label">Photo</span>
-        <div className={styles.imageRow}>
-          {form.image ? (
-            <img src={form.image} alt="" className={styles.thumb} />
-          ) : null}
-          <div className={styles.imageControls}>
-            <label className="btn btn-secondary btn-sm">
-              {imageBusy ? (
-                <Loader2 size={15} aria-hidden="true" />
-              ) : (
-                <ImagePlus size={15} aria-hidden="true" />
-              )}
-              {imageBusy ? 'Processing…' : 'Choose photo'}
-              <input
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void handleImage(file)
-                }}
-              />
-            </label>
-            {form.image ? (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => set('image', '')}
-              >
-                Remove
-              </button>
+      <details className={styles.optional} onToggle={(event) => {
+        if (!event.currentTarget.open) setShowAdvanced(false)
+      }}>
+        <summary>More recipe details</summary>
+        <div className={styles.optionalFields}>
+          <div className="field">
+            <span className="field-label">How it's cooked</span>
+            <div className="row-tight">
+              {COOKING_METHODS.map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  className="chip chip-button"
+                  aria-pressed={form.cookingMethods.includes(method)}
+                  onClick={() => set('cookingMethods', toggleIn(form.cookingMethods, method))}
+                >
+                  {COOKING_METHOD_LABELS[method]}
+                </button>
+              ))}
+            </div>
+            {suggestedMethods.length ? (
+              <span className={`field-hint ${styles.suggestRow}`}>
+                <Sparkles size={13} aria-hidden="true" />
+                Reads like{' '}
+                {suggestedMethods.map((method) => COOKING_METHOD_LABELS[method]).join(' · ')}.
+                <button
+                  type="button"
+                  className={styles.suggestApply}
+                  onClick={() =>
+                    set('cookingMethods', [...form.cookingMethods, ...suggestedMethods])
+                  }
+                >
+                  Use {suggestedMethods.length === 1 ? 'that' : 'those'}
+                </button>
+              </span>
             ) : null}
           </div>
-        </div>
-        <span className="field-hint">
-          Photos are resized before they are saved, so a large one is fine.
-        </span>
-      </div>
-
-      <section id="nutrition-section" className={styles.nutrition}>
-        <div className={styles.nutritionHead}>
-          <span className="field-label">Nutrition per serving</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={estimate} disabled={!form.ingredientText.trim()}>
-            <Sparkles size={14} aria-hidden="true" />
-            Estimate from ingredients
-          </button>
-        </div>
-        <div className={styles.nutritionGrid}>
-          {NUTRIENTS.map((nutrient) => (
-            <label key={nutrient.key} className={styles.nutritionField}>
-              <span className={styles.nutritionLabel}>
-                {nutrient.label} <small>{nutrient.unit}</small>
-              </span>
-              <input
-                className="input"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
-                value={form.nutrition[nutrient.key] ?? ''}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    nutrition: { ...current.nutrition, [nutrient.key]: event.target.value },
-                    // Typing over an estimate makes it yours.
-                    nutritionSource: 'manual',
-                  }))
-                }
-              />
-            </label>
-          ))}
-        </div>
-        <span className="field-hint">
-          {nutritionNote ??
-            (form.nutritionSource === 'site'
-              ? 'As published by the recipe site.'
-              : form.nutritionSource === 'estimate'
-                ? 'An estimate from the ingredients — edit anything you know better.'
-                : 'Optional. From the package, the site, or an estimate.')}
-        </span>
-      </section>
-
-      <button
-        type="button"
-        className={styles.advancedToggle}
-        onClick={() => setShowAdvanced((open) => !open)}
-        aria-expanded={showAdvanced}
-      >
-        {showAdvanced ? 'Hide' : 'Show'} planning details
-      </button>
-
-      {showAdvanced ? (
-        <div className={styles.advanced}>
-          <p className="field-hint">
-            MealHelp guesses all of this from the recipe. Fill anything in and your
-            answer is used instead.
-          </p>
 
           <div className="field">
-            <label className="field-label" htmlFor="active">
-              Hands-on minutes
+            <span className="field-label">Meal</span>
+            <div className="row-tight">
+              {MEAL_TYPES.map((mealType) => (
+                <button
+                  key={mealType}
+                  type="button"
+                  className="chip chip-button"
+                  aria-pressed={form.mealTypes.includes(mealType)}
+                  onClick={() => set('mealTypes', toggleIn(form.mealTypes, mealType))}
+                >
+                  {MEAL_TYPE_LABELS[mealType]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="tags">
+              Tags
             </label>
             <input
-              id="active"
+              id="tags"
               className="input"
-              type="number"
-              inputMode="numeric"
-              min="0"
-              value={form.activeTimeMinutes}
-              onChange={(event) => set('activeTimeMinutes', event.target.value)}
-              placeholder="20"
+              value={form.tags}
+              onChange={(event) => set('tags', event.target.value)}
+              placeholder="easy, cheap, bulk"
             />
+          </div>
+
+          <div className="field">
+            <label className="field-label" htmlFor="notes">
+              Notes
+            </label>
+            <textarea
+              id="notes"
+              className="textarea"
+              value={form.notes}
+              onChange={(event) => set('notes', event.target.value)}
+              placeholder="Use less salt next time. Works better at 8 hours on low."
+            />
+          </div>
+
+          <div className="field">
+            <span className="field-label">Photo</span>
+            <div className={styles.imageRow}>
+              {form.image ? (
+                <img src={form.image} alt="" className={styles.thumb} />
+              ) : null}
+              <div className={styles.imageControls}>
+                <label className="btn btn-secondary btn-sm">
+                  {imageBusy ? (
+                    <Loader2 size={15} aria-hidden="true" />
+                  ) : (
+                    <ImagePlus size={15} aria-hidden="true" />
+                  )}
+                  {imageBusy ? 'Processing…' : 'Choose photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      if (file) void handleImage(file)
+                    }}
+                  />
+                </label>
+                {form.image ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => set('image', '')}
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+            </div>
             <span className="field-hint">
-              A slow cooker meal takes six hours but twenty minutes of work.
+              Photos are resized before they are saved, so a large one is fine.
             </span>
           </div>
 
-          <ScoreField
-            label="Leftover quality"
-            value={form.leftoverScore}
-            onChange={(value) => set('leftoverScore', value)}
-          />
-          <ScoreField
-            label="Good for big batches"
-            value={form.bulkScore}
-            onChange={(value) => set('bulkScore', value)}
-          />
-          <ScoreField
-            label="Easy cleanup"
-            value={form.cleanupScore}
-            onChange={(value) => set('cleanupScore', value)}
-          />
-
-          <div className="field">
-            <span className="field-label">Also true of this recipe</span>
-            <div className="row-tight">
-              <button
-                type="button"
-                className="chip chip-button"
-                aria-pressed={form.freezerFriendly}
-                onClick={() => set('freezerFriendly', !form.freezerFriendly)}
-              >
-                Freezes well
-              </button>
-              <button
-                type="button"
-                className="chip chip-button"
-                aria-pressed={form.mealPrepFriendly}
-                onClick={() => set('mealPrepFriendly', !form.mealPrepFriendly)}
-              >
-                Good for meal prep
-              </button>
-              <button
-                type="button"
-                className="chip chip-button"
-                aria-pressed={form.reheatsWell}
-                onClick={() => set('reheatsWell', !form.reheatsWell)}
-              >
-                Reheats well
+          <section id="nutrition-section" className={styles.nutrition}>
+            <div className={styles.nutritionHead}>
+              <span className="field-label">Nutrition per serving</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={estimate} disabled={!form.ingredientText.trim()}>
+                <Sparkles size={14} aria-hidden="true" />
+                Estimate from ingredients
               </button>
             </div>
-          </div>
-
-          <div className="field">
-            <span className="field-label">Roughly what it costs</span>
-            <div className="row-tight">
-              {BUDGET_LEVELS.map((tier) => (
-                <button
-                  key={tier}
-                  type="button"
-                  className="chip chip-button"
-                  aria-pressed={form.costTier === tier}
-                  onClick={() => set('costTier', form.costTier === tier ? undefined : tier)}
-                >
-                  {tier}
-                </button>
+            <div className={styles.nutritionGrid}>
+              {NUTRIENTS.map((nutrient) => (
+                <label key={nutrient.key} className={styles.nutritionField}>
+                  <span className={styles.nutritionLabel}>
+                    {nutrient.label} <small>{nutrient.unit}</small>
+                  </span>
+                  <input
+                    className="input"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="any"
+                    value={form.nutrition[nutrient.key] ?? ''}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        nutrition: { ...current.nutrition, [nutrient.key]: event.target.value },
+                        // Typing over an estimate makes it yours.
+                        nutritionSource: 'manual',
+                      }))
+                    }
+                  />
+                </label>
               ))}
             </div>
-          </div>
+            <span className="field-hint">
+              {nutritionNote ??
+                (form.nutritionSource === 'site'
+                  ? 'As published by the recipe site.'
+                  : form.nutritionSource === 'estimate'
+                    ? 'An estimate from the ingredients — edit anything you know better.'
+                    : 'Optional. From the package, the site, or an estimate.')}
+            </span>
+          </section>
 
-          <div className="field">
-            <span className="field-label">Equipment</span>
-            <div className="row-tight">
-              {COMMON_EQUIPMENT.map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  className="chip chip-button"
-                  aria-pressed={form.equipment.includes(item)}
-                  onClick={() => set('equipment', toggleIn(form.equipment, item))}
-                >
-                  {item}
-                </button>
-              ))}
+          <button
+            type="button"
+            className={styles.advancedToggle}
+            onClick={() => setShowAdvanced((open) => !open)}
+            aria-expanded={showAdvanced}
+          >
+            {showAdvanced ? 'Hide' : 'Show'} planning details
+          </button>
+
+          {showAdvanced ? (
+            <div className={styles.advanced}>
+              <p className="field-hint">
+                MealHelp guesses all of this from the recipe. Fill anything in and your
+                answer is used instead.
+              </p>
+
+              <div className="field">
+                <label className="field-label" htmlFor="active">
+                  Hands-on minutes
+                </label>
+                <input
+                  id="active"
+                  className="input"
+                  type="number"
+                  inputMode="numeric"
+                  min="0"
+                  value={form.activeTimeMinutes}
+                  onChange={(event) => set('activeTimeMinutes', event.target.value)}
+                  placeholder="20"
+                />
+                <span className="field-hint">
+                  A slow cooker meal takes six hours but twenty minutes of work.
+                </span>
+              </div>
+
+              <ScoreField
+                label="Leftover quality"
+                value={form.leftoverScore}
+                onChange={(value) => set('leftoverScore', value)}
+              />
+              <ScoreField
+                label="Good for big batches"
+                value={form.bulkScore}
+                onChange={(value) => set('bulkScore', value)}
+              />
+              <ScoreField
+                label="Easy cleanup"
+                value={form.cleanupScore}
+                onChange={(value) => set('cleanupScore', value)}
+              />
+
+              <div className="field">
+                <span className="field-label">Also true of this recipe</span>
+                <div className="row-tight">
+                  <button
+                    type="button"
+                    className="chip chip-button"
+                    aria-pressed={form.freezerFriendly}
+                    onClick={() => set('freezerFriendly', !form.freezerFriendly)}
+                  >
+                    Freezes well
+                  </button>
+                  <button
+                    type="button"
+                    className="chip chip-button"
+                    aria-pressed={form.mealPrepFriendly}
+                    onClick={() => set('mealPrepFriendly', !form.mealPrepFriendly)}
+                  >
+                    Good for meal prep
+                  </button>
+                  <button
+                    type="button"
+                    className="chip chip-button"
+                    aria-pressed={form.reheatsWell}
+                    onClick={() => set('reheatsWell', !form.reheatsWell)}
+                  >
+                    Reheats well
+                  </button>
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Roughly what it costs</span>
+                <div className="row-tight">
+                  {BUDGET_LEVELS.map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      className="chip chip-button"
+                      aria-pressed={form.costTier === tier}
+                      onClick={() => set('costTier', form.costTier === tier ? undefined : tier)}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Equipment</span>
+                <div className="row-tight">
+                  {COMMON_EQUIPMENT.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      className="chip chip-button"
+                      aria-pressed={form.equipment.includes(item)}
+                      onClick={() => set('equipment', toggleIn(form.equipment, item))}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="field-label" htmlFor="sourceUrl">
+                  Original recipe link
+                </label>
+                <input
+                  id="sourceUrl"
+                  className="input"
+                  type="url"
+                  value={form.sourceUrl}
+                  onChange={(event) => set('sourceUrl', event.target.value)}
+                  placeholder="https://"
+                />
+              </div>
             </div>
-          </div>
-
-          <div className="field">
-            <label className="field-label" htmlFor="sourceUrl">
-              Original recipe link
-            </label>
-            <input
-              id="sourceUrl"
-              className="input"
-              type="url"
-              value={form.sourceUrl}
-              onChange={(event) => set('sourceUrl', event.target.value)}
-              placeholder="https://"
-            />
-          </div>
+          ) : null}
         </div>
-      ) : null}
+      </details>
 
       <div className={styles.footer}>
         <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={saving}>

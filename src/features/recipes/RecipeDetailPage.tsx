@@ -199,14 +199,6 @@ export function RecipeDetailPage() {
               className={recipe.favorite ? styles.favoriteOn : undefined}
             />
           </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-icon"
-            onClick={() => setShareOpen(true)}
-            aria-label="Share recipe"
-          >
-            <Share2 size={18} aria-hidden="true" />
-          </button>
           <Link
             to={`/recipes/${recipe.id}/edit`}
             className="btn btn-ghost btn-icon"
@@ -226,10 +218,31 @@ export function RecipeDetailPage() {
       </div>
 
       <header className={styles.header}>
-        {recipe.image ? (
-          <img src={recipe.image} alt="" className={styles.hero} />
-        ) : null}
         <h1 className={styles.title}>{recipe.title}</h1>
+        <div className={styles.actions}>
+          <Link to={`/recipes/${recipe.id}/cook`} className="btn btn-primary btn-lg">
+            <ChefHat size={18} aria-hidden="true" />
+            Start cooking
+          </Link>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => planMeal(recipe)}
+          >
+            <CalendarPlus size={17} aria-hidden="true" />
+            Add to plan
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setGroceryOpen(true)}
+            disabled={recipe.ingredients.length === 0}
+          >
+            <ShoppingCart size={17} aria-hidden="true" />
+            Grocery list
+          </button>
+        </div>
+        {recipe.image ? <img src={recipe.image} alt="" className={styles.hero} /> : null}
         {recipe.description ? (
           <p className={styles.description}>{recipe.description}</p>
         ) : null}
@@ -280,37 +293,6 @@ export function RecipeDetailPage() {
           ))}
         </div>
 
-        <div className={styles.actions}>
-          <Link to={`/recipes/${recipe.id}/cook`} className="btn btn-primary btn-lg">
-            <ChefHat size={18} aria-hidden="true" />
-            Start cooking
-          </Link>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => planMeal(recipe)}
-          >
-            <CalendarPlus size={17} aria-hidden="true" />
-            Add to plan
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setGroceryOpen(true)}
-            disabled={recipe.ingredients.length === 0}
-          >
-            <ShoppingCart size={17} aria-hidden="true" />
-            Grocery list
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setCollectionsOpen(true)}
-          >
-            <Library size={17} aria-hidden="true" />
-            Collections
-          </button>
-        </div>
       </header>
 
       {recipe.equipment.length ? (
@@ -559,12 +541,22 @@ export function RecipeDetailPage() {
             <CopyPlus size={17} aria-hidden="true" />
             Duplicate and edit the copy
           </button>
+          <button type="button" className="btn btn-secondary btn-block" onClick={() => {
+            setMoreOpen(false)
+            setCollectionsOpen(true)
+          }}>
+            <Library size={17} aria-hidden="true" /> Collections
+          </button>
           <Link to={`/recipes/${recipe.id}/print`} className="btn btn-secondary btn-block" onClick={() => setMoreOpen(false)}>
             <Printer size={17} aria-hidden="true" />
             Print this recipe
           </Link>
-          {/* Sharing has its own button in the toolbar above, under the same
-              icon. An overflow menu is for what the toolbar could not fit. */}
+          <button type="button" className="btn btn-secondary btn-block" onClick={() => {
+            setMoreOpen(false)
+            setShareOpen(true)
+          }}>
+            <Share2 size={17} aria-hidden="true" /> Share recipe
+          </button>
           {recipe.sourceUrl ? (
             <button
               type="button"

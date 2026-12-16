@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { ArrowLeft, ChevronDown, Dices, Ellipsis, Plus, RefreshCw, Search, Share2, Trash2, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Dices, Ellipsis, Plus, RefreshCw, Share2, Trash2, Undo2, X } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
 import { db } from '@/db/database'
 import {
@@ -25,7 +25,6 @@ import { isArchivedGroceryItem, remainingGroceryQuantities, shoppingQuantityLabe
 import { formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
 import { EmptyState } from '@/components/common/EmptyState'
 import { Modal } from '@/components/common/Modal'
-import { SearchField } from '@/components/common/SearchField'
 import { useToast } from '@/components/common/Toast'
 import { useSectionTab } from '@/app/useSectionTab'
 import { PantryView } from '@/features/pantry/PantryPage'
@@ -50,10 +49,8 @@ export function GroceryPage() {
   )
   const list = observedList?.weekStart === weekStart ? observedList : undefined
   const [newItem, setNewItem] = useState('')
-  const [query, setQuery] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
-  const searchToggle = useRef<HTMLButtonElement>(null)
-  const restoreSearchFocus = useRef(false)
+  const [entryFocused, setEntryFocused] = useState(false)
+  const [jumpItemId, setJumpItemId] = useState<string>()
   const [toolsOpen, setToolsOpen] = useState(false)
   const [undo, setUndo] = useState<{ week: string; message: string; run: () => Promise<void> }>()
   const aisleId = useId()
@@ -70,29 +67,27 @@ export function GroceryPage() {
   const [mealIdeas, setMealIdeas] = useState<Recipe[]>()
 
   const activeItems = useMemo(() => list?.items.filter((item) => !isArchivedGroceryItem(item)) ?? [], [list])
-  const needle = activeItems.length ? normalizeSearch(query.trim()) : ''
-  const items = useMemo(() => {
-    const all = activeItems
-    if (!needle) return all
-    const words = needle.split(/\s+/)
-    return all.filter((item) => {
+  const matches = useMemo(() => {
+    const words = normalizeSearch(newItem.trim()).split(/\s+/).filter(Boolean)
+    if (!entryFocused || !words.length) return []
+    return activeItems.filter((item) => {
       const name = normalizeSearch(item.name)
       return words.every((word) => name.includes(word))
-    })
-  }, [activeItems, needle])
+    }).slice(0, 5)
+  }, [activeItems, entryFocused, newItem])
 
   const { pantryChecks, toBuy, done } = useMemo(() => {
     const pantryChecks: GroceryItem[] = []
     const toBuy: GroceryItem[] = []
     const done: GroceryItem[] = []
 
-    for (const item of items) {
+    for (const item of activeItems) {
       if (item.checked || item.haveIt) done.push(item)
       else if (item.pantryStaple && item.haveIt !== false) pantryChecks.push(item)
       else toBuy.push(item)
     }
     return { pantryChecks, toBuy, done }
-  }, [items])
+  }, [activeItems])
 
   const grouped = useMemo(() => {
     const order = list?.categoryOrder ?? [...GROCERY_CATEGORIES]
@@ -109,23 +104,26 @@ export function GroceryPage() {
   const total = activeItems.length
   const remaining = activeItems.filter((item) => !item.checked && !item.haveIt).length
   const allArchived = Boolean(list?.items.length && !total)
-  const finding = Boolean(total && searchOpen)
 
   const selectedItem = detail?.week === weekStart
     ? list?.items.find((item) => item.id === detail.id)
     : undefined
 
   useLayoutEffect(() => {
-    if (finding || !restoreSearchFocus.current) return
-    restoreSearchFocus.current = false
-    const target = searchToggle.current ?? addInput.current
-    target?.focus({ preventScroll: true })
-  }, [finding])
+    if (!jumpItemId) return
+    const target = document.getElementById(`${aisleId}-item-${jumpItemId}`)
+    if (target) {
+      target.scrollIntoView({ block: 'center' })
+      target.focus({ preventScroll: true })
+    }
+    setJumpItemId(undefined)
+  }, [aisleId, jumpItemId, showCompleted])
 
-  const closeSearch = () => {
-    restoreSearchFocus.current = true
-    setSearchOpen(false)
-    setQuery('')
+  const openMatch = (item: GroceryItem) => {
+    if (item.checked || item.haveIt) setShowCompleted(true)
+    setNewItem('')
+    setEntryFocused(false)
+    setJumpItemId(item.id)
   }
 
   useLayoutEffect(() => {
@@ -193,8 +191,6 @@ export function GroceryPage() {
     try {
       const result = await addManualGroceryItem(weekStart, name)
       setNewItem((current) => current === newItem ? '' : current)
-      setQuery('')
-      setSearchOpen(false)
       if (result === 'already-listed') toast('Already on your list.')
       else if (result === 'restored') toast('Moved back to your list.', { tone: 'success' })
     } catch {
@@ -315,72 +311,66 @@ export function GroceryPage() {
       </header>
 
       <div className={styles.shoppingToolbar} ref={toolbarRef}>
-        {finding ? (
-          <div className={styles.listInputs} onKeyDown={(event) => {
-            if (event.key !== 'Escape') return
+        <div
+          className={styles.listInputs}
+          onFocus={() => setEntryFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setEntryFocused(false)
+          }}
+        >
+          <form className={styles.addRow} onSubmit={(event) => {
             event.preventDefault()
-            closeSearch()
+            void addItem()
           }}>
-            <SearchField
-              value={query}
-              onChange={setQuery}
-              placeholder="Find on list"
-              label="Find on list"
-              autoFocus
-              trailing={
-                <button type="button" className="btn btn-ghost btn-icon" aria-label="Close search" onClick={closeSearch}>
-                  <X size={19} aria-hidden="true" />
-                </button>
-              }
+            <input
+              ref={addInput}
+              className="input"
+              aria-label="Add or find a grocery item"
+              placeholder="Add or find an item"
+              enterKeyHint="go"
+              autoComplete="off"
+              value={newItem}
+              onChange={(event) => setNewItem(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && newItem) {
+                  event.preventDefault()
+                  setNewItem('')
+                }
+              }}
             />
-          </div>
-        ) : (
-          <div className={styles.listInputs}>
-            <form
-              className={styles.addRow}
-              onSubmit={(event) => {
-                event.preventDefault()
-                void addItem()
+            {newItem ? (
+              <button type="button" className="btn btn-ghost btn-icon" aria-label="Clear item entry" onClick={() => {
+                setNewItem('')
+                addInput.current?.focus()
+              }}>
+                <X size={17} aria-hidden="true" />
+              </button>
+            ) : null}
+            <button
+              type="submit"
+              className="btn btn-primary btn-icon"
+              aria-label="Add item"
+              disabled={!newItem.trim() || adding}
+              onPointerDown={(event) => {
+                if (document.activeElement === addInput.current) event.preventDefault()
               }}
             >
-              <input
-                ref={addInput}
-                className="input"
-                aria-label="Add a grocery item"
-                placeholder="Add an item"
-                enterKeyHint="done"
-                autoComplete="off"
-                value={newItem}
-                onChange={(event) => setNewItem(event.target.value)}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary btn-icon"
-                aria-label="Add item"
-                disabled={!newItem.trim() || adding}
-                onPointerDown={(event) => {
-                  if (document.activeElement === addInput.current) event.preventDefault()
-                }}
-              >
-                <Plus size={20} aria-hidden="true" />
-              </button>
-              {total ? (
-                <button
-                  ref={searchToggle}
-                  type="button"
-                  className="btn btn-secondary btn-icon"
-                  aria-label="Find on list"
-                  onClick={() => {
-                    setQuery('')
-                    setSearchOpen(true)
-                  }}
-                >
-                  <Search size={19} aria-hidden="true" />
-                </button>
-              ) : null}
-            </form>
-          </div>
-        )}
+              <Plus size={20} aria-hidden="true" />
+            </button>
+          </form>
+          {matches.length ? (
+            <ul className={styles.matches} aria-label="On your list">
+              {matches.map((item) => (
+                <li key={item.id}>
+                  <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => openMatch(item)}>
+                    <span>{item.name}</span>
+                    <small>{item.checked || item.haveIt ? 'Done' : item.pantryStaple && item.haveIt !== false ? 'Check pantry' : item.category}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         <span className="sr-only" role="status">{undo?.week === weekStart ? undo.message : ''}</span>
         {total || undo?.week === weekStart ? (
           <div className={styles.shoppingBar}>
@@ -421,12 +411,6 @@ export function GroceryPage() {
         ) : null}
       </div>
 
-      {items.length === 0 && needle ? (
-        <p className="text-sm muted">
-          No items match “{query.trim()}”.
-        </p>
-      ) : null}
-
       {observedList === null || (list && !total) ? (
         <EmptyState
           title={allArchived ? 'All caught up' : 'No list yet'}
@@ -466,7 +450,7 @@ export function GroceryPage() {
           <h2 id={`${aisleId}-pantry`} tabIndex={-1} className={styles.pantryTitle}>Check the pantry</h2>
           <ul className={styles.pantryList}>
             {pantryChecks.map((item) => (
-              <li key={item.id} className={styles.pantryRow}>
+              <li key={item.id} id={checkboxId(item.id)} tabIndex={-1} className={styles.pantryRow}>
                 <span className={styles.pantryName}>
                   {shoppingQuantityLabel(item)} {item.name}
                 </span>
@@ -500,19 +484,15 @@ export function GroceryPage() {
 
       {done.length ? (
         <section className={styles.completed}>
-          {needle ? (
-            <h2 className={styles.pantryTitle}>Done ({done.length})</h2>
-          ) : (
-            <button
-              type="button"
-              className={styles.completedToggle}
-              onClick={() => setShowCompleted((open) => !open)}
-              aria-expanded={showCompleted}
-            >
-              Done ({done.length})
-            </button>
-          )}
-          {showCompleted || needle ? (
+          <button
+            type="button"
+            className={styles.completedToggle}
+            onClick={() => setShowCompleted((open) => !open)}
+            aria-expanded={showCompleted}
+          >
+            <ChevronDown size={16} aria-hidden="true" /> Done ({done.length})
+          </button>
+          {showCompleted ? (
             <>
               <ul className={styles.list}>
                 {done.map((item) => (
@@ -525,15 +505,9 @@ export function GroceryPage() {
                   />
                 ))}
               </ul>
-              {!needle ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => void clearDone()}
-                >
-                  <Trash2 size={15} aria-hidden="true" /> Clear checked items
-                </button>
-              ) : null}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void clearDone()}>
+                <Trash2 size={15} aria-hidden="true" /> Clear checked items
+              </button>
             </>
           ) : null}
         </section>

@@ -1,79 +1,29 @@
-/*
- * Seven days, seven pictures.
- *
- * On a phone the week is a horizontal carousel of full-width-ish cards — the
- * alternative, seven columns squeezed into 375px, is how a planner turns into
- * a spreadsheet. On a wide screen it becomes a grid, where the photographs get
- * the room they deserve.
- */
 .week {
   position: relative;
-  display: flex;
-  gap: var(--space-3);
+  display: grid;
   list-style: none;
-  overflow-x: auto;
-  scroll-snap-type: x mandatory;
-  scrollbar-width: none;
-  padding: var(--space-1) 0 var(--space-3);
+  border-block: 1px solid var(--line);
 }
 
-/*
- * On a phone the carousel bleeds to the screen edges, which is what makes it
- * read as scrollable. Once the discovery rail appears it must not, or the
- * week slides under the rail instead of stopping at it.
- */
-@media (max-width: 1099px) {
-  .week {
-    margin-inline: calc(var(--space-4) * -1);
-    padding-inline: var(--space-4);
-  }
-}
-
-.week::-webkit-scrollbar {
-  display: none;
-}
-
-/*
- * One day at a time, with the next one showing.
- *
- * 210px was a compromise that served nobody on a phone: too narrow for the
- * photograph and the meal under it, and wide enough that two days sat
- * side by side with the second one sliced in half. A day now takes most of
- * the screen — the slice of the next is the thing that says "swipe" — and
- * stops growing once there is room for a real grid.
- */
 .day {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  align-items: start;
   gap: var(--space-2);
-  flex: 0 0 auto;
-  width: min(84vw, 300px);
-  scroll-snap-align: start;
-  padding: var(--space-2);
-  border-radius: var(--radius-lg);
-  border: 1px solid transparent;
+  min-width: 0;
+  padding: var(--space-3) var(--space-2);
 }
 
-@media (min-width: 600px) {
-  .day {
-    width: 240px;
-  }
+.day + .day {
+  border-top: 1px solid var(--line);
 }
 
 .isToday {
-  border-color: var(--accent);
   background: var(--accent-soft);
-}
-
-/* A day that has been and gone is still readable, just not competing. */
-.isPast {
-  opacity: 0.62;
 }
 
 .dropTarget {
-  border-color: var(--accent);
-  border-style: dashed;
-  background: var(--accent-soft);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
 }
 
 .dayHead {
@@ -81,35 +31,27 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 0 var(--space-1);
 }
 
 .dayName {
   font-size: 0.95rem;
 }
 
-.dayShort {
-  display: none;
-}
-
 .dayDate {
-  font-size: 0.76rem;
-  color: var(--ink-faint);
+  font-size: 0.78rem;
+  color: var(--ink-soft);
 }
 
 .group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .groupLabel {
-  margin: 0;
-  font-size: 0.68rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
 }
 
 .draggable {
@@ -120,127 +62,73 @@
   cursor: grabbing;
 }
 
-/*
- * A leftover night. It carries the same photograph as the night that cooked
- * it — that is the link — and a dashed edge so the week reads as "cooked
- * here, eaten again there" without a legend.
- */
 .leftoverCard {
   border-style: dashed;
   border-color: var(--sage);
 }
 
-.fromLink {
+.fromLink, .feedsLine {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--sage-ink);
+}
+
+.slotMeta, .feedsLine {
+  margin: 0;
+  font-size: 0.76rem;
 }
 
 .slotMeta {
-  margin: 0;
-  font-size: 0.78rem;
-  color: var(--ink-faint);
+  color: var(--ink-soft);
 }
 
-.feedsLine {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 2px 0 0;
-  font-size: 0.74rem;
-  font-weight: 600;
-  color: var(--sage-ink);
-}
-
-/* Eating out, or a meal with no recipe behind it. */
-.plain {
+.plain, .add {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3);
-  border-radius: var(--radius);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink-soft);
-  font-size: 0.9rem;
-  font-weight: 600;
+  min-height: var(--tap);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+  text-align: start;
   cursor: pointer;
 }
 
-.plain:hover {
-  border-color: var(--line-strong);
+.plain {
+  border: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 44px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius);
+  justify-self: start;
+  border: 1px solid transparent;
   background: transparent;
-  color: var(--ink-faint);
-  font: inherit;
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
+  color: var(--accent-ink);
+  font-weight: 650;
 }
 
-.add:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
+.add:hover, .plain:hover {
+  background: var(--surface-sunk);
 }
 
-@container week (min-width: 700px) {
-  .week {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    overflow: visible;
-    margin-inline: 0;
-    padding-inline: 0;
-  }
-
+@container week (min-width: 570px) {
   .day {
-    width: auto;
-  }
-}
-
-/* Seven across only when there is genuinely room for seven photographs. */
-@container week (min-width: 1080px) {
-  .week {
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: 120px minmax(0, 1fr);
+    column-gap: var(--space-4);
   }
 
-  .dayLong {
-    display: none;
-  }
-
-  .dayShort {
-    display: inline;
-  }
-}
-
-@media print {
-  .week {
+  .dayHead {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    overflow: visible;
+    grid-column: 1;
+    grid-row: 1;
+    justify-content: start;
   }
-}
 
-/*
- * An empty day is a gap you should want to fill, so it takes the space a meal
- * would have taken rather than collapsing to a thin line and leaving the week
- * with a ragged skyline.
- */
-.addEmpty {
-  min-height: 128px;
-  flex-direction: column;
-}
-
-.group {
-  flex: 1;
+  .group {
+    grid-column: 2;
+  }
 }

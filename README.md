@@ -17,11 +17,10 @@ account, no server, and nothing is uploaded.
 
 ## What it looks like
 
-It is a board of food, not a calendar. **Home** opens on tonight's meal at the
-size of a photograph, what is coming after it, what is already in the fridge,
-and then a feed to browse: mood chips — *comforting, fresh, very easy, big
-batch, cheap, good for leftovers, use what I have, something different* — and a
-wall of picture cards under them.
+The main navigation is **Today**, **Recipes**, **Plan**, and **Shop**.
+Today shows the meals coming up, with quick links to this week's plan and
+shopping list. Use **More and settings** on Today to find recipes online,
+open the pantry, or export a backup.
 
 The twelve recipes MealHelp ships with come with nutrition already estimated
 from their own ingredients, so the nutrition page is useful in the first week
@@ -31,29 +30,18 @@ photographs of the food
 than linked, so they work offline and no photo site learns what you are
 cooking. Credits are in **Settings → Photo credits** and below.
 
-Every meal, everywhere in the app, is the same card: the photograph is the
-card, with its name, its hands-on time, a cost mark and at most three badges
-that would actually change your mind (`20 min`, `One pan`, `Slow cooker`,
-`Great leftovers`, `Freezer friendly`, `High protein`, `Budget`, `Easy
-cleanup`). Recipes without a picture get generated artwork drawn from the
-title, so a typed-in library still looks like a shelf of different books.
+**Recipes** opens as a compact, searchable list, including saved recipes
+without photos. Switch to picture view if you prefer. Filters, collections,
+and recipe ideas are available from the library's controls.
 
-**Adding a meal to the week is two taps and no screens.** Tap **+** on any card
-— on the home feed, in the library, on a recipe page — and a strip of seven
-days slides up over the tab bar, marking the days that already have something.
-Tap a day; it is done, with an undo in the confirmation.
+**Plan** reads as a single agenda from Monday to Sunday. Tap a meal to change
+it, drag it between days on desktop, or use **Auto-plan** to fill the week.
+Nutrition, history, printing and recipe ideas are in **Plan tools**.
 
-The week is seven pictures, not a spreadsheet: a carousel on a phone, a row of
-cards on a desktop, today outlined and days gone by faded. Leftovers are drawn
-rather than explained — the night that cooks says *↻ Feeds Fri*, and Friday
-carries the same photograph behind a dashed edge marked *↻ From Thu*. Drag a
-card to another day, or tap it to open what it can do. Breakfast and lunch only
-split a day into rows when you have turned them on.
-
-The grocery list shows how many items are left. Jump to an aisle, tap a row
-to check it off, or open the item’s details to see which recipes call for it
-and adjust its quantity or aisle. Add and search stay available as you scroll. Those edits apply to the shopping list.
-Use **Undo** to reverse the latest check-off or removal.
+**Shop** keeps a single **Add or find an item** field above the list. Tap a
+match to jump to that item, or press **+** or Enter to add what you typed.
+Tap a row to check it off. Item details contain quantities and aisle changes;
+**List tools** contains sharing, pantry, prices and list rebuilding.
 
 ---
 
@@ -348,16 +336,14 @@ about the methods already chosen.
 
 First recipe at 240px instead of 387px, which is a whole card more of food.
 
-The planner's day cards were 210px wide — too narrow for the photograph and the
-meal under it, and wide enough that two days sat side by side with the second
-sliced in half. A day now takes 84% of the screen, so the slice of the next one
-is the thing that says "swipe".
+The planner now uses a vertical weekly agenda. Each day has a heading and
+compact meal rows, so finding another day does not require horizontal scrolling.
 
 Cards printed the time twice: once beside a clock and again as a badge under
 it. The badge went, and the freed slot goes to something the card does not
 already say — "Slow cooker", "Great leftovers".
 
-Every control on Home, Recipes, Plan, Grocery and Nutrition is now at least
+Every control on Today, Recipes, Plan, Shop and Nutrition is now at least
 40px tall. The exceptions are links inside sentences (a photo credit, a source
 name), which are text rather than controls.
 
@@ -365,10 +351,9 @@ name), which are text rather than controls.
 
 Every section has the same compact search pill — the icon in its own column
 so it never overlaps what you type, a clear button, 44px tall, and nothing
-else. In Recipes the filters are one scrolling row of chips with a count on
-each plus a single Filters sheet; in the databases the "how" is a select
-rather than four tabs; in Grocery and Pantry one field both finds what is on
-the list and, on Enter, adds what you typed.
+else. In Recipes, filters live in one sheet. In Shop, the entry field shows
+matching rows without moving the checklist beneath it, and pressing Enter
+adds the typed item.
 
 ### Themes
 
@@ -447,8 +432,8 @@ answer for that. Three prior art approaches, and what MealHelp took from each:
   wash picked deterministically from the title, with the cooking method drawn
   large.
 - **Paprika** never hides a recipe; it offers a photo grid and a condensed list
-  and lets you switch. MealHelp keeps that principle: the ones without photos
-  are folded, never hidden, and their count is always on screen.
+  and lets you switch. In MealHelp the compact list shows every recipe.
+  The picture view groups recipes without photos separately.
 
 The approaches were read and reimplemented, not copied — those projects are
 Vue, Django and closed-source respectively, and none of their code is here.

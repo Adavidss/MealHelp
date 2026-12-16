@@ -29,18 +29,19 @@
   color: var(--paper);
   box-shadow: var(--shadow-lg);
   font-size: 0.92rem;
-  pointer-events: auto;
   animation: toast-in 0.18s ease-out;
 }
 
 .success {
-  background: var(--sage-ink);
-  color: #fff;
+  background: var(--sage-soft);
+  color: var(--sage-ink);
+  border: 1px solid var(--line);
 }
 
 .error {
-  background: var(--danger);
-  color: #fff;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border: 1px solid var(--line);
 }
 
 .action {
@@ -52,7 +53,8 @@
   text-decoration: underline;
   cursor: pointer;
   padding: 4px;
-  min-height: 32px;
+  min-height: var(--tap);
+  pointer-events: auto;
 }
 
 @keyframes toast-in {

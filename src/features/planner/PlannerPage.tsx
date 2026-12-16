@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
+  Activity,
+  BookOpen,
+  History as HistoryIcon,
   ChevronLeft,
   ChevronRight,
   CopyPlus,
@@ -17,8 +20,6 @@ import { rebuildGroceryList } from '@/db/grocery'
 import type { MealSlotConfig } from '@/models'
 import { addDays, formatWeekRange, isISODate, startOfWeek, todayISO } from '@/utils/date'
 import { Modal } from '@/components/common/Modal'
-import { EmptyState } from '@/components/common/EmptyState'
-import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { useToast } from '@/components/common/Toast'
 import { useSectionTab } from '@/app/useSectionTab'
 import { HistoryView } from '@/features/history/HistoryPage'
@@ -49,6 +50,7 @@ export function PlannerPage() {
   const selected = week.meals.find((meal) => meal.id === selectedId) ?? null
   const [openingGroceries, setOpeningGroceries] = useState(false)
   const [planToolsOpen, setPlanToolsOpen] = useState(false)
+  const [ideasOpen, setIdeasOpen] = useState(false)
 
   const mealSlots = settings.mealSlots
 
@@ -125,16 +127,7 @@ export function PlannerPage() {
                 : 'What the week adds up to, per day'}
             </p>
           </div>
-          <SegmentedTabs
-            tabs={[
-              { id: 'week', label: 'Week' },
-              { id: 'nutrition', label: 'Nutrition' },
-              { id: 'history', label: 'History' },
-            ]}
-            value={tab}
-            onChange={setTab}
-            label="Plan views"
-          />
+          <button type="button" className="btn btn-secondary" onClick={() => setTab('week')}>← Week</button>
         </header>
         {tab === 'history' ? <HistoryView /> : <NutritionView />}
       </div>
@@ -185,19 +178,6 @@ export function PlannerPage() {
         </div>
       </header>
 
-      <div className={styles.tabRow}>
-        <SegmentedTabs
-          tabs={[
-            { id: 'week', label: 'Week' },
-            { id: 'nutrition', label: 'Nutrition' },
-            { id: 'history', label: 'History' },
-          ]}
-          value={tab}
-          onChange={setTab}
-          label="Plan views"
-        />
-      </div>
-
       <div className={styles.actionBar}>
         <button
           type="button"
@@ -208,12 +188,10 @@ export function PlannerPage() {
           <ShoppingCart size={17} aria-hidden="true" />
           Grocery list
         </button>
-        {summary.planned > 0 ? (
-          <Link to={`/plan-week?week=${weekStart}&quick=1`} className="btn btn-secondary">
-            <Zap size={17} aria-hidden="true" />
-            Auto-plan
-          </Link>
-        ) : null}
+        <Link to={`/plan-week?week=${weekStart}&quick=1`} className={`btn ${summary.planned ? 'btn-secondary' : 'btn-primary'}`}>
+          <Zap size={17} aria-hidden="true" />
+          Auto-plan
+        </Link>
         <button
           type="button"
           className="btn btn-secondary btn-icon"
@@ -228,18 +206,33 @@ export function PlannerPage() {
       {planToolsOpen ? (
         <Modal open title="Plan tools" onClose={() => setPlanToolsOpen(false)}>
           <div className={styles.planTools}>
-            {summary.planned > 0 ? (
-              <Link to={`/plan-week?week=${weekStart}`} className="btn btn-secondary">
-                <Sparkles size={17} aria-hidden="true" />
-                Customise plan
-              </Link>
-            ) : null}
+            <Link to={`/plan-week?week=${weekStart}`} className="btn btn-secondary">
+              <Sparkles size={17} aria-hidden="true" /> Customise plan
+            </Link>
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              setPlanToolsOpen(false)
+              setIdeasOpen(true)
+            }}>
+              <BookOpen size={17} aria-hidden="true" /> Recipe ideas
+            </button>
             <button type="button" className="btn btn-secondary" onClick={() => {
               setPlanToolsOpen(false)
               void copyLastWeek()
             }}>
               <CopyPlus size={17} aria-hidden="true" />
               Copy last week
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              setPlanToolsOpen(false)
+              setTab('nutrition')
+            }}>
+              <Activity size={17} aria-hidden="true" /> Nutrition
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => {
+              setPlanToolsOpen(false)
+              setTab('history')
+            }}>
+              <HistoryIcon size={17} aria-hidden="true" /> History
             </button>
             <Link to={`/print/${weekStart}`} className="btn btn-secondary">
               <Printer size={17} aria-hidden="true" />
@@ -249,37 +242,27 @@ export function PlannerPage() {
         </Modal>
       ) : null}
 
-      {summary.planned === 0 ? (
-        <EmptyState
-          title="Plan your week"
-          description="Get suggestions or add meals to the days below."
-        >
-          <Link to={`/plan-week?week=${weekStart}&quick=1`} className="btn btn-primary">
-            <Zap size={17} aria-hidden="true" />
-            Plan it for me
-          </Link>
-          <Link to={`/plan-week?week=${weekStart}`} className="btn btn-secondary">
-            Customise first
-          </Link>
-        </EmptyState>
-      ) : null}
-
-      <div className={styles.boardRow}>
-        <div className={styles.boardMain}>
-          <WeekBoard
-            dates={week.dates}
-            mealsByDate={week.mealsByDate}
-            recipesById={week.recipesById}
-            slots={mealSlots}
-            today={today}
-            onAdd={(date, slot) => setAdding({ date, slot })}
-            onOpenMeal={(meal) => setSelectedId(meal.id)}
-            onMove={(mealId, date, slot) => void movePlannedMeal(mealId, date, slot.type, slot.id)}
-          />
-        </div>
-
-        <PlanRail usedRecipeIds={usedRecipeIds} onPick={planMeal} />
+      <div className={styles.boardMain}>
+        <WeekBoard
+          dates={week.dates}
+          mealsByDate={week.mealsByDate}
+          recipesById={week.recipesById}
+          slots={mealSlots}
+          today={today}
+          onAdd={(date, slot) => setAdding({ date, slot })}
+          onOpenMeal={(meal) => setSelectedId(meal.id)}
+          onMove={(mealId, date, slot) => void movePlannedMeal(mealId, date, slot.type, slot.id)}
+        />
       </div>
+
+      {ideasOpen ? (
+        <Modal open title="Recipe ideas" onClose={() => setIdeasOpen(false)}>
+          <PlanRail usedRecipeIds={usedRecipeIds} onPick={(recipe) => {
+            setIdeasOpen(false)
+            planMeal(recipe)
+          }} />
+        </Modal>
+      ) : null}
 
       {adding ? (
         <AddMealDialog

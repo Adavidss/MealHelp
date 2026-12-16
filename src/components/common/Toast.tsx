@@ -26,8 +26,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback<ToastContextValue['toast']>((message, options) => {
     const id = nextId.current++
+    // Keep the latest notice and the latest available action visible.
     setToasts((current) => [
-      ...current,
+      ...current.filter((entry) => Boolean(entry.action) !== Boolean(options?.action)),
       { id, message, tone: options?.tone ?? 'default', action: options?.action },
     ])
     window.setTimeout(() => {
