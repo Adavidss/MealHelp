@@ -50,9 +50,10 @@ carries the same photograph behind a dashed edge marked *↻ From Thu*. Drag a
 card to another day, or tap it to open what it can do. Breakfast and lunch only
 split a day into rows when you have turned them on.
 
-The grocery list connects back the same way: every line carries small pictures
-of the meals that wanted it, so *Onions ×3* answers "what is this for?" without
-a tap.
+The grocery list shows how many items are left. Jump to an aisle, tap a row
+to check it off, or open the item’s details to see which recipes call for it
+and adjust its quantity or aisle. Those edits apply to the shopping list.
+Use **Undo** to reverse the latest check-off or removal.
 
 ---
 
@@ -258,17 +259,18 @@ offers one pick with its reasons: *Add*, *Another*, or *Choose myself*.
   whole recipe from its page without planning it: it shows up as "also
   shopping for", its quantities merge with the plan's, and it survives the
   list being rebuilt.
-- **Send the list to whoever is going** — *Share* → **Send as a text** puts the
+- **Send the list to whoever is going** — **List tools** → **Share list** → **Send as a text** puts the
   whole list, by aisle, into a message, with a link to the tickable version
   underneath. Whoever is in the shop can read it without installing anything;
-  if they have MealHelp too, link phones instead and their ticks come back.
+  they can copy the items still to buy into their own list. Link phones for a
+  household list with shared check-offs.
 - **Pantry** — the things you always have are pulled into a short "check the
   pantry" list instead of being assumed or silently dropped.
-- **Meal ideas from the trolley** — the grocery list has its own *Surprise me*,
+- **Meal ideas from the trolley** — the grocery list has **Meal idea** under **List tools**,
   which answers the question that page actually raises: not "what shall I eat
   this week" but "I am buying all this anyway, what else could it be". It ranks
   your recipes by how much of them the list already covers and picks from those.
-- **What the shop will cost** — the grocery list totals itself, broken down by
+- **What the shop will cost** — open **List tools** to see the estimate, broken down by
   aisle so it is obvious what is driving it, with every line priced. The
   built-in prices are typical US supermarket prices and the panel says so;
   correct any line and MealHelp uses your price for that ingredient for ever

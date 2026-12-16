@@ -299,7 +299,11 @@ function cleanName(name: string): string {
  * Returns `ingredientName` equal to the original line when nothing could be
  * pulled apart, so a failed parse still produces a usable ingredient.
  */
-export function parseIngredient(raw: string, section?: string): ParsedIngredient {
+export function parseIngredient(
+  raw: string,
+  section?: string,
+  options: { keepShoppingName?: boolean } = {},
+): ParsedIngredient {
   const originalText = raw.trim()
   if (!originalText) {
     return { originalText: '', ingredientName: '' }
@@ -308,7 +312,7 @@ export function parseIngredient(raw: string, section?: string): ParsedIngredient
   let working = expandFractions(originalText.replace(LIST_MARKER, ''))
 
   let optional = false
-  if (/\boptional\b/i.test(working)) {
+  if (!options.keepShoppingName && /\boptional\b/i.test(working)) {
     optional = true
     working = working
       .replace(/\(\s*optional[^)]*\)/gi, ' ')
@@ -380,7 +384,10 @@ export function parseIngredient(raw: string, section?: string): ParsedIngredient
     }
   }
 
-  const { name, preparation } = splitNameAndPreparation(working)
+  // Shopping notes can distinguish two purchases, such as "apples, Honeycrisp".
+  const { name, preparation } = options.keepShoppingName
+    ? { name: working, preparation: undefined }
+    : splitNameAndPreparation(working)
   const finalName = cleanName(name) || originalText
 
   const preparationParts = [preparation, ...notes].filter(Boolean) as string[]

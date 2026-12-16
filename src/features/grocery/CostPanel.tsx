@@ -4,7 +4,7 @@ import { ChevronDown, ChevronUp, Wallet } from 'lucide-react'
 import { clearOwnPrice, loadPriceBook, setOwnPrice } from '@/db/prices'
 import type { GroceryItem } from '@/models'
 import { formatMoney, priceBreakdown } from '@/services/pricing'
-import { formatShoppingQuantity } from '@/services/unitConversion'
+import { groceryQuantities, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import styles from './CostPanel.module.css'
 
 interface CostPanelProps {
@@ -94,7 +94,7 @@ export function CostPanel({ items, currency = '$' }: CostPanelProps) {
                   {group.items.map(({ item, price }) => (
                     <li key={item.id} className={styles.line}>
                       <span className={styles.lineName}>
-                        {item.quantities.map(formatShoppingQuantity).filter(Boolean).join(' + ')} {item.name}
+                        {shoppingQuantityLabel(item)} {item.name}
                       </span>
                       {editing?.id === item.id ? (
                         <span className={styles.editor}>
@@ -110,12 +110,12 @@ export function CostPanel({ items, currency = '$' }: CostPanelProps) {
                             aria-label={`Your price for ${item.name}`}
                           />
                           <span className={styles.perUnit}>
-                            per {item.quantities[0]?.unit ?? 'each'}
+                            per {groceryQuantities(item)[0]?.unit ?? 'each'}
                           </span>
                           <button
                             type="button"
                             className="btn btn-primary btn-sm"
-                            onClick={() => void saveEdit(item.quantities[0]?.unit ?? 'each')}
+                            onClick={() => void saveEdit(groceryQuantities(item)[0]?.unit ?? 'each')}
                           >
                             Save
                           </button>

@@ -28,13 +28,20 @@ export interface GroceryItem {
   name: string
 
   quantities: GroceryQuantity[]
+  /** Shopping amount chosen on the list. Null follows the calculated amount. */
+  quantityOverride?: GroceryQuantity[] | null
 
   category: GroceryCategory
+  aisleOverride?: GroceryCategory
+  /** Quantity and aisle edits are independent of check-off status. */
+  detailsUpdatedAt?: string
 
   checked: boolean
 
   /** Added by hand rather than derived from a recipe. */
   manual?: boolean
+  /** The hand-added purchase behind a line that also appears in the plan. */
+  manualPurchase?: Pick<GroceryItem, 'name' | 'quantities' | 'category' | 'sources'>
 
   /**
    * Matches a pantry staple. These are moved to a "Check pantry" section

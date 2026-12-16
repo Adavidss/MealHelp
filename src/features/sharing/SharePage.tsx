@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Check } from 'lucide-react'
 import { saveRecipe } from '@/db/recipes'
-import { addManualGroceryItem } from '@/db/grocery'
+import { copyGroceryItems } from '@/db/grocery'
 import { useSettings } from '@/app/SettingsContext'
 import {
   decodeShare,
@@ -24,7 +24,8 @@ export function SharePage() {
   const { type, payload } = useParams<{ type: string; payload: string }>()
   const { settings } = useSettings()
   const { toast } = useToast()
-  const [checked, setChecked] = useState<Set<number>>(new Set())
+  const [groceryTrip, setGroceryTrip] = useState<{ payload?: string; toggled: Set<number> }>()
+  const [copying, setCopying] = useState(false)
 
   const decoded = useMemo(() => {
     if (!payload) return { error: 'This link is missing its contents.' as const }
@@ -55,6 +56,22 @@ export function SharePage() {
 
   if (shared.type === 'grocery' && type === 'grocery') {
     const { items, weekStart } = readGroceryPayload(shared)
+    const toggled = groceryTrip?.payload === payload ? groceryTrip?.toggled ?? new Set<number>() : new Set<number>()
+    const remaining = items.filter((item, index) => item.checked === toggled.has(index))
+    const copyRemaining = async () => {
+      if (copying || !remaining.length) return
+      const weekToUse = startOfWeek(todayISO(), settings.weekStartsOn)
+      setCopying(true)
+      try {
+        await copyGroceryItems(weekToUse, remaining)
+        toast('Added to your grocery list.', { tone: 'success' })
+      } catch {
+        toast('Could not copy the grocery items. Try again.', { tone: 'error' })
+      } finally {
+        setCopying(false)
+      }
+    }
+
     const grouped = new Map<string, typeof items>()
     for (const item of items) {
       const bucket = grouped.get(item.category) ?? []
@@ -85,7 +102,7 @@ export function SharePage() {
             <ul className={styles.list}>
               {categoryItems.map((item) => {
                 const index = items.indexOf(item)
-                const isChecked = checked.has(index) || item.checked
+                const isChecked = item.checked !== toggled.has(index)
                 return (
                   <li key={`${item.name}-${index}`}>
                     <label className={styles.row}>
@@ -93,11 +110,11 @@ export function SharePage() {
                         type="checkbox"
                         checked={isChecked}
                         onChange={() =>
-                          setChecked((current) => {
-                            const next = new Set(current)
+                          setGroceryTrip((current) => {
+                            const next = new Set(current?.payload === payload ? current?.toggled : undefined)
                             if (next.has(index)) next.delete(index)
                             else next.add(index)
-                            return next
+                            return { payload, toggled: next }
                           })
                         }
                         className={styles.checkbox}
@@ -117,20 +134,11 @@ export function SharePage() {
           type="button"
           className="btn btn-secondary btn-block"
           style={{ marginTop: 'var(--space-5)' }}
-          onClick={() => {
-            const weekToUse = startOfWeek(todayISO(), settings.weekStartsOn)
-            void Promise.all(
-              items.map((item) =>
-                addManualGroceryItem(
-                  weekToUse,
-                  `${item.quantity} ${item.name}`.trim(),
-                ),
-              ),
-            ).then(() => toast('Added to your own grocery list.', { tone: 'success' }))
-          }}
+          disabled={copying || !remaining.length}
+          onClick={() => void copyRemaining()}
         >
           <Check size={17} aria-hidden="true" />
-          Copy into my grocery list
+          Copy items still to buy
         </button>
       </div>
     )

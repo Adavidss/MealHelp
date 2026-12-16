@@ -1,27 +1,17 @@
-.tabRow {
-  margin-bottom: var(--space-3);
+.listInputs {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 
 .addRow {
   display: flex;
   gap: var(--space-2);
-  margin-bottom: var(--space-4);
 }
 
-.addButton {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-size: 0.85rem;
-  font-weight: 700;
-  cursor: pointer;
+.addRow input {
+  min-width: 0;
+  font-size: 1rem;
 }
 
 .categoryTitle {
@@ -30,9 +20,10 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--accent-ink);
-  margin: var(--space-5) 0 var(--space-2);
+  margin: var(--space-3) 0 var(--space-1);
   padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--line);
+  scroll-margin-top: 64px;
 }
 
 .list {
@@ -43,7 +34,6 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex-wrap: wrap;
   border-bottom: 1px solid var(--line);
 }
 
@@ -55,7 +45,12 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-1);
   cursor: pointer;
-  min-height: var(--tap);
+  min-height: 54px;
+  overflow-wrap: anywhere;
+}
+
+.check:active {
+  background: var(--sage-soft);
 }
 
 .checkbox {
@@ -63,11 +58,24 @@
   width: 22px;
   height: 22px;
   accent-color: var(--accent);
+  scroll-margin-block: 64px calc(var(--nav-height) + var(--space-3));
+}
+
+.quantity,
+.owned {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
 }
 
 .quantity {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  margin-left: auto;
+  max-width: 38%;
+  text-align: right;
+}
+
+.owned {
+  display: block;
 }
 
 .struck {
@@ -75,64 +83,61 @@
   color: var(--ink-faint);
 }
 
-.rowActions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
+.itemDetails {
   flex: none;
-}
-
-/*
- * Both of these sit at the end of a row that is mostly a big checkbox label,
- * so they stay visually small while still being big enough to hit with a
- * thumb — otherwise ticking an item off would keep deleting it by accident.
- *
- * They are sized to a real 40px rather than borrowing an oversized invisible
- * pseudo-element: a hit area that hangs outside its own button is clipped by
- * any ancestor that hides overflow, so the tap area silently shrinks back.
- */
-.sourceToggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  /* Wide enough for up to three overlapping thumbnails and a "+2". */
-  min-width: 40px;
-  min-height: 40px;
-  padding: 2px 6px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line);
-  background: var(--surface-sunk);
-  color: var(--ink-faint);
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.remove {
-  border: 0;
-  background: transparent;
-  color: var(--ink-faint);
-  cursor: pointer;
-  min-width: 40px;
-  min-height: 40px;
   display: grid;
   place-items: center;
+  width: var(--tap);
+  min-height: var(--tap);
+  border: 0;
   border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
 }
 
-.remove:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
+.itemDetails:hover {
+  background: var(--surface-sunk);
+}
+
+.details {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.detailFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.detailFields label {
+  display: grid;
+  gap: var(--space-1);
+  align-content: start;
+  font-weight: 600;
+}
+
+.detailFields input,
+.detailFields select {
+  min-width: 0;
+  font-weight: 400;
+}
+
+.resetQuantity {
+  justify-self: start;
 }
 
 .sources {
-  flex-basis: 100%;
+  display: grid;
+  gap: var(--space-2);
   list-style: none;
-  padding: 0 0 var(--space-3) 34px;
-  font-size: 0.8rem;
+}
+
+.sources span {
+  display: block;
   color: var(--ink-soft);
+  overflow-wrap: anywhere;
 }
 
 .pantrySection {
@@ -143,14 +148,9 @@
 }
 
 .pantryTitle {
+  scroll-margin-top: 64px;
   font-size: 1rem;
   margin-bottom: var(--space-1);
-}
-
-.pantryHint {
-  font-size: 0.84rem;
-  color: var(--ink-soft);
-  margin-bottom: var(--space-3);
 }
 
 .pantryList {
@@ -190,8 +190,10 @@
 }
 
 @media print {
-  .addRow,
-  .rowActions,
+  .listInputs,
+  .toolsToggle,
+  .shoppingBar,
+  .itemDetails,
   .completed {
     display: none !important;
   }
@@ -246,8 +248,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--tap);
+  height: var(--tap);
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -259,58 +261,79 @@
   background: color-mix(in srgb, var(--sage) 18%, transparent);
 }
 
-/*
- * Which meals wanted this. Pictures rather than a count, because "why is this
- * on the list" is the question every shopper asks and a photograph answers it
- * without a tap. They overlap slightly, like a stack of cards.
- */
-.thumbs {
-  display: inline-flex;
-  align-items: center;
-}
-
-.thumb {
-  display: block;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--surface-sunk);
-  border: 1.5px solid var(--surface);
-  margin-left: -6px;
-}
-
-.thumb:first-child {
-  margin-left: 0;
-}
-
-.thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.thumb span {
+.shoppingBar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  background: var(--paper);
+}
+
+.progress {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1;
+  font-size: 0.85rem;
+  color: var(--sage-ink);
+}
+
+.progress progress {
+  display: block;
+  width: min(128px, 100%);
+  height: 5px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--sage-soft);
+}
+
+.progress progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.progress progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--sage-ink);
+}
+
+.progress progress::-moz-progress-bar {
+  background: var(--sage-ink);
+}
+
+.aislePicker {
+  position: relative;
+  max-width: 42%;
+}
+
+.aislePicker select {
   width: 100%;
-  height: 100%;
-  color: rgb(255 255 255 / 92%);
-  font-size: 0.62rem;
-  font-weight: 800;
+  min-height: var(--tap);
+  padding-right: var(--space-6);
+  font-size: 1rem;
 }
 
-.moreCount {
-  margin-left: 3px;
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: var(--ink-faint);
+.aislePicker svg {
+  position: absolute;
+  top: 50%;
+  right: var(--space-3);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
-.palette0 { background: linear-gradient(140deg, #c96a2e, #a8441a); }
-.palette1 { background: linear-gradient(140deg, #5c8b6a, #3d6b4d); }
-.palette2 { background: linear-gradient(140deg, #cf9a3c, #a9761f); }
-.palette3 { background: linear-gradient(140deg, #8a5f86, #63406b); }
-.palette4 { background: linear-gradient(140deg, #b0603f, #8a4128); }
-.palette5 { background: linear-gradient(140deg, #4f7f8b, #35606e); }
+.undoButton {
+  color: var(--sage-ink);
+  padding-inline: var(--space-2);
+}
+
+.toolBody {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.toolBody > div {
+  flex-wrap: wrap;
+}

@@ -1,33 +1,36 @@
-import { useMemo, useState } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Dices, Plus, RefreshCw, Share2, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Dices, Ellipsis, Plus, RefreshCw, Search, Share2, Trash2, Undo2, X } from 'lucide-react'
 import { useSettings } from '@/app/SettingsContext'
 import { db } from '@/db/database'
 import {
   addManualGroceryItem,
   clearCheckedItems,
-  generateGroceryList,
   getGroceryList,
+  rebuildGroceryList,
   removeGroceryItem,
   removeRecipeFromGroceryList,
+  restoreGroceryItems,
+  restoreGroceryStatus,
+  setGroceryItemDetails,
   setPantryDecision,
   toggleGroceryItem,
 } from '@/db/grocery'
 import { GROCERY_CATEGORIES, type GroceryItem, type Recipe } from '@/models'
 import { categoryRank } from '@/services/groceryAggregator'
 import { matchByIngredients } from '@/services/recommendationEngine'
-import { formatShoppingQuantity } from '@/services/unitConversion'
+import { shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { formatWeekRange, startOfWeek, todayISO } from '@/utils/date'
 import { EmptyState } from '@/components/common/EmptyState'
-import { mealArt } from '@/components/meal/mealArtwork'
+import { Modal } from '@/components/common/Modal'
 import { SearchField } from '@/components/common/SearchField'
-import { SegmentedTabs } from '@/components/common/SegmentedTabs'
 import { useToast } from '@/components/common/Toast'
 import { useSectionTab } from '@/app/useSectionTab'
 import { PantryView } from '@/features/pantry/PantryPage'
 import { ShareGroceryDialog } from '@/features/sharing/ShareGroceryDialog'
 import { CostPanel } from './CostPanel'
+import { GroceryItemDetails } from './GroceryItemDetails'
 import { SurpriseSheet } from '@/features/discover/SurpriseSheet'
 import styles from './GroceryPage.module.css'
 
@@ -40,55 +43,37 @@ export function GroceryPage() {
     searchParams.get('week') ?? startOfWeek(todayISO(), settings.weekStartsOn)
   const [tab, setTab] = useSectionTab<'list' | 'pantry'>(['list', 'pantry'], 'list')
 
-  const list = useLiveQuery(() => getGroceryList(weekStart), [weekStart])
-  const plan = useLiveQuery(
-    () => db.mealPlans.where('weekStart').equals(weekStart).first(),
+  const observedList = useLiveQuery(
+    async () => (await getGroceryList(weekStart)) ?? null,
     [weekStart],
   )
-  const meals = useLiveQuery(
-    async () => (plan ? db.plannedMeals.where('planId').equals(plan.id).toArray() : []),
-    [plan?.id],
-    [],
-  )
-
-  // Only for the thumbnails on each line: which meals wanted this ingredient.
-  const recipes = useLiveQuery(() => db.recipes.toArray(), [], [] as Recipe[])
-  const recipesById = useMemo(
-    () => new Map((recipes ?? []).map((recipe) => [recipe.id, recipe])),
-    [recipes],
-  )
-
+  const list = observedList?.weekStart === weekStart ? observedList : undefined
   const [newItem, setNewItem] = useState('')
-  const [showCompleted, setShowCompleted] = useState(!settings.hideCompletedGrocery)
+  const [query, setQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchToggle = useRef<HTMLButtonElement>(null)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [undo, setUndo] = useState<{ week: string; message: string; run: () => Promise<void> }>()
+  const aisleId = useId()
+  const addInput = useRef<HTMLInputElement>(null)
+  const undoButton = useRef<HTMLButtonElement>(null)
+  const pendingFocus = useRef<{ trigger: HTMLInputElement; nextId?: string }>(null)
+  const [adding, setAdding] = useState(false)
+  const [detail, setDetail] = useState<{ week: string; id: string }>()
+  const [showCompleted, setShowCompleted] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
-  const [surprising, setSurprising] = useState(false)
+  const [mealIdeas, setMealIdeas] = useState<Recipe[]>()
 
-
-  // One field does both jobs: typing narrows the list to what matches, and
-  // Enter adds what you typed. On a phone there is no room for two.
-  const needle = newItem.trim().toLowerCase()
+  const needle = list?.items.length ? normalizeSearch(query.trim()) : ''
   const items = useMemo(() => {
     const all = list?.items ?? []
     if (!needle) return all
-    return all.filter((item) => item.name.toLowerCase().includes(needle))
+    const words = needle.split(/\s+/)
+    return all.filter((item) => {
+      const name = normalizeSearch(item.name)
+      return words.every((word) => name.includes(word))
+    })
   }, [list, needle])
-
-  /**
-   * Recipes you could make from what is already going in the trolley.
-   *
-   * The question this page raises is not "what shall I eat this week" — that
-   * is answered upstairs — but "I am buying all this anyway, what else could
-   * it be". So the pool is ranked by how much of a recipe the list already
-   * covers, and the surprise is drawn from the ones that overlap most.
-   */
-  const fromTheList = useMemo(() => {
-    const names = items
-      .filter((item) => !item.checked)
-      .map((item) => item.name)
-    if (names.length < 3) return recipes ?? []
-    const matches = matchByIngredients(recipes ?? [], names, { minCoverage: 0.4, limit: 24 })
-    return matches.length ? matches.map((match) => match.recipe) : (recipes ?? [])
-  }, [items, recipes])
 
   const { pantryChecks, toBuy, done } = useMemo(() => {
     const pantryChecks: GroceryItem[] = []
@@ -97,7 +82,7 @@ export function GroceryPage() {
 
     for (const item of items) {
       if (item.checked || item.haveIt) done.push(item)
-      else if (item.pantryStaple) pantryChecks.push(item)
+      else if (item.pantryStaple && item.haveIt !== false) pantryChecks.push(item)
       else toBuy.push(item)
     }
     return { pantryChecks, toBuy, done }
@@ -111,44 +96,132 @@ export function GroceryPage() {
       bucket.push(item)
       map.set(item.category, bucket)
     }
-    return [...map.entries()].sort(
-      (a, b) => categoryRank(a[0], order) - categoryRank(b[0], order),
-    )
+    return [...map.entries()].sort(([a], [b]) => categoryRank(a, order) - categoryRank(b, order))
   }, [toBuy, list?.categoryOrder])
 
   const extras = list?.extras ?? []
+  const total = list?.items.length ?? 0
+  const remaining = list?.items.filter((item) => !item.checked && !item.haveIt).length ?? 0
 
-  const regenerate = async () => {
-    if (!meals?.length && !extras.length) {
-      toast('Plan some meals first, then MealHelp can build the list.')
+  const selectedItem = detail?.week === weekStart
+    ? list?.items.find((item) => item.id === detail.id)
+    : undefined
+
+  useLayoutEffect(() => {
+    const next = pendingFocus.current
+    if (!next || next.trigger.isConnected) return
+    pendingFocus.current = null
+    if (document.activeElement !== document.body) return
+    const sibling = next.nextId ? document.getElementById(next.nextId) : null
+    const target = sibling ?? undoButton.current ?? addInput.current
+    target?.focus()
+  }, [list, undo])
+
+  const openMealIdea = async () => {
+    setToolsOpen(false)
+    try {
+      const recipes = await db.recipes.toArray()
+      const names = (list?.items ?? [])
+        .filter((item) => !item.checked && !item.haveIt)
+        .map((item) => item.name)
+      const matches = names.length < 3
+        ? []
+        : matchByIngredients(recipes, names, { minCoverage: 0.4, limit: 24 })
+      setMealIdeas(matches.length ? matches.map((match) => match.recipe) : recipes)
+    } catch {
+      toast('Could not load meal ideas. Please try again.', { tone: 'error' })
+    }
+  }
+
+  const regenerate = () => changeList(async () => {
+    setToolsOpen(false)
+    const updated = await rebuildGroceryList(weekStart)
+    if (!updated) {
+      toast('Add a meal to this week’s plan first.')
       return
     }
-    await generateGroceryList(weekStart, meals ?? [], { planId: plan?.id })
-    toast(
-      extras.length
-        ? 'Grocery list updated from your plan and the recipes you added.'
-        : 'Grocery list updated from your plan.',
-      { tone: 'success' },
-    )
-  }
+    toast('List updated from your plan.', { tone: 'success' })
+  })
 
   const addItem = async () => {
-    if (!newItem.trim()) return
-    await addManualGroceryItem(weekStart, newItem)
-    setNewItem('')
+    const name = newItem.trim()
+    if (!name || adding) return
+    setAdding(true)
+    try {
+      const result = await addManualGroceryItem(weekStart, name)
+      setNewItem((current) => current === newItem ? '' : current)
+      setQuery('')
+      setSearchOpen(false)
+      if (result === 'already-listed') toast('Already on your list.')
+      else if (result === 'restored') toast('Moved back to your list.', { tone: 'success' })
+    } catch {
+      toast('Could not add that item. Please try again.', { tone: 'error' })
+    } finally {
+      setAdding(false)
+    }
   }
 
-  const tabs = (
-    <SegmentedTabs
-      tabs={[
-        { id: 'list', label: 'List', count: toBuy.length + pantryChecks.length || undefined },
-        { id: 'pantry', label: 'Pantry' },
-      ]}
-      value={tab}
-      onChange={setTab}
-      label="Grocery views"
-    />
-  )
+  const changeList = async (
+    change: () => Promise<unknown>,
+    undoInfo?: { message: string; run: () => Promise<void> },
+  ) => {
+    try {
+      await change()
+      if (undoInfo) setUndo({ week: weekStart, ...undoInfo })
+      return true
+    } catch {
+      toast('Could not update the list. Please try again.', { tone: 'error' })
+      return false
+    }
+  }
+
+  const checkboxId = (itemId: string) => `${aisleId}-item-${itemId}`
+
+  const toggleItem = async (item: GroceryItem, trigger: HTMLInputElement) => {
+    const wasDone = Boolean(item.checked || item.haveIt)
+    if (trigger.matches(':focus-visible')) {
+      const rows = wasDone ? done : grouped.flatMap(([, group]) => group)
+      const index = rows.findIndex((row) => row.id === item.id)
+      const next = rows[index + 1] ?? rows[index - 1]
+      pendingFocus.current = { trigger, nextId: next ? checkboxId(next.id) : undefined }
+    }
+    const updated = await changeList(
+      () => toggleGroceryItem(weekStart, item.id, !wasDone),
+      {
+        message: wasDone ? `Put ${item.name} back` : `Checked off ${item.name}`,
+        run: () => restoreGroceryStatus(weekStart, item),
+      },
+    )
+    if (!updated && pendingFocus.current?.trigger === trigger) pendingFocus.current = null
+  }
+
+  const jumpTo = (id: string) => {
+    const target = document.getElementById(id)
+    target?.scrollIntoView({ block: 'start' })
+    target?.focus({ preventScroll: true })
+  }
+
+  const openDetails = (item: GroceryItem) => setDetail({ week: weekStart, id: item.id })
+
+  const clearDone = () => changeList(async () => {
+    const removed = await clearCheckedItems(weekStart)
+    if (removed.length) setUndo({
+      week: weekStart,
+      message: 'Cleared checked items',
+      run: () => restoreGroceryItems(weekStart, removed),
+    })
+  })
+
+  const undoAction = async () => {
+    if (!undo || undo.week !== weekStart) return
+    setUndo(undefined)
+    try {
+      await undo.run()
+    } catch {
+      setUndo((current) => current ?? undo)
+      toast('Could not undo that change. Please try again.', { tone: 'error' })
+    }
+  }
 
   if (tab === 'pantry') {
     return (
@@ -157,7 +230,9 @@ export function GroceryPage() {
           <div>
             <h1 className="page-title">Pantry</h1>
           </div>
-          {tabs}
+          <button type="button" className="btn btn-secondary" onClick={() => setTab('list')}>
+            <ArrowLeft size={16} aria-hidden="true" /> Grocery list
+          </button>
         </header>
         <PantryView />
       </div>
@@ -169,97 +244,131 @@ export function GroceryPage() {
       <header className="page-header">
         <div>
           <h1 className="page-title">Grocery list</h1>
-          <p className="page-subtitle">
-            {formatWeekRange(weekStart)} ·{' '}
-            {toBuy.length + pantryChecks.length} to get
-          </p>
+          <p className="page-subtitle">{formatWeekRange(weekStart)}</p>
         </div>
-        <div className="row-tight">
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setSurprising(true)}
-            aria-label="Surprise me — a meal from what you are already buying"
-          >
-            <Dices size={17} aria-hidden="true" />
-            <span className="hide-narrow">Meal idea</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-icon"
-            onClick={() => setShareOpen(true)}
-            aria-label="Share list"
-            disabled={items.length === 0}
-          >
-            <Share2 size={18} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-icon"
-            onClick={() => void regenerate()}
-            aria-label="Rebuild from this week's plan"
-          >
-            <RefreshCw size={18} aria-hidden="true" />
-          </button>
-        </div>
+        <button
+          type="button"
+          className={`btn btn-secondary btn-icon ${styles.toolsToggle}`}
+          aria-label="List tools"
+          aria-haspopup="dialog"
+          onClick={() => setToolsOpen(true)}
+        >
+          <Ellipsis size={20} aria-hidden="true" />
+        </button>
       </header>
 
-      <div className={styles.tabRow}>{tabs}</div>
-
-      <div className={styles.addRow}>
-        <SearchField
-          value={newItem}
-          onChange={setNewItem}
-          onSubmit={() => void addItem()}
-          placeholder="Find or add — milk, paper towels…"
-          label="Find or add a grocery item"
-          trailing={
-            newItem.trim() ? (
-              <button type="button" className={styles.addButton} onClick={() => void addItem()}>
-                <Plus size={15} aria-hidden="true" />
-                Add
-              </button>
-            ) : null
-          }
-        />
+      <div className={styles.listInputs}>
+        <form
+          className={styles.addRow}
+          onSubmit={(event) => {
+            event.preventDefault()
+            void addItem()
+          }}
+        >
+          <input
+            ref={addInput}
+            className="input"
+            aria-label="Add a grocery item"
+            placeholder="Add an item"
+            enterKeyHint="done"
+            autoComplete="off"
+            value={newItem}
+            onChange={(event) => setNewItem(event.target.value)}
+          />
+          <button
+            type="submit"
+            className="btn btn-primary btn-icon"
+            aria-label="Add item"
+            disabled={!newItem.trim() || adding}
+            onPointerDown={(event) => {
+              if (document.activeElement === addInput.current) event.preventDefault()
+            }}
+          >
+            <Plus size={20} aria-hidden="true" />
+          </button>
+          {total ? (
+            <button
+              ref={searchToggle}
+              type="button"
+              className="btn btn-secondary btn-icon"
+              aria-label={searchOpen ? 'Close search' : 'Find on list'}
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen(!searchOpen)
+                setQuery('')
+              }}
+            >
+              {searchOpen ? <X size={19} aria-hidden="true" /> : <Search size={19} aria-hidden="true" />}
+            </button>
+          ) : null}
+        </form>
+        {total && searchOpen ? (
+          <div onKeyDown={(event) => {
+            if (event.key !== 'Escape') return
+            setSearchOpen(false)
+            setQuery('')
+            searchToggle.current?.focus()
+          }}>
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              placeholder="Find on list"
+              label="Find on list"
+              autoFocus
+            />
+          </div>
+        ) : null}
       </div>
-
-      {extras.length ? (
-        <section className={styles.extras} aria-label="Recipes added to this list">
-          <span className={styles.extrasLabel}>Also shopping for</span>
-          <ul className={styles.extrasList}>
-            {extras.map((extra) => (
-              <li key={extra.recipeId} className={styles.extraChip}>
-                <Link to={`/recipes/${extra.recipeId}`} className={styles.extraName}>
-                  {extra.recipeTitle}
-                  {extra.servings ? (
-                    <span className="faint"> · {extra.servings} servings</span>
-                  ) : null}
-                </Link>
-                <button
-                  type="button"
-                  className={styles.extraRemove}
-                  onClick={() => void removeRecipeFromGroceryList(weekStart, extra.recipeId)}
-                  aria-label={`Take ${extra.recipeTitle} off the list`}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
 
       {items.length === 0 && needle ? (
         <p className="text-sm muted">
-          Nothing on the list matches “{newItem.trim()}” — press Add to put it on.
+          No items match “{query.trim()}”.
         </p>
       ) : null}
 
-      {(list?.items.length ?? 0) === 0 ? (
+      <span className="sr-only" role="status">{undo?.week === weekStart ? undo.message : ''}</span>
+      {total || undo?.week === weekStart ? (
+        <div className={styles.shoppingBar}>
+          {total ? (
+            <div className={styles.progress}>
+              <strong>{remaining ? `${remaining} left` : 'List complete!'}</strong>
+              <progress max={total} value={total - remaining} aria-label="Items completed" />
+            </div>
+          ) : null}
+          {grouped.length + Number(Boolean(pantryChecks.length)) > 1 ? (
+            <div className={styles.aislePicker}>
+              <select
+                className="input"
+                aria-label="Jump to aisle"
+                value=""
+                onChange={(event) => jumpTo(event.target.value)}
+              >
+                <option value="" disabled>Aisles</option>
+                {grouped.map(([category], index) => (
+                  <option key={category} value={`${aisleId}-${index}`}>{category}</option>
+                ))}
+                {pantryChecks.length ? <option value={`${aisleId}-pantry`}>Check pantry</option> : null}
+              </select>
+              <ChevronDown size={16} aria-hidden="true" />
+            </div>
+          ) : null}
+          {undo?.week === weekStart ? (
+            <button
+              ref={undoButton}
+              type="button"
+              className={`btn btn-ghost ${styles.undoButton}`}
+              onClick={() => void undoAction()}
+            >
+              <Undo2 size={16} aria-hidden="true" /> Undo
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {observedList === null || list?.items.length === 0 ? (
         <EmptyState
           title="No list yet"
-          description="Plan the week's meals and MealHelp will turn them into one list. Any recipe's page can add its ingredients here too, and anything else goes in by hand above."
+          description="Add an item or make a list from your meal plan."
         >
           <Link to={`/plan/${weekStart}`} className="btn btn-primary">
             Open the planner
@@ -267,33 +376,52 @@ export function GroceryPage() {
         </EmptyState>
       ) : null}
 
-      {items.length ? <CostPanel items={items} currency={settings.currency} /> : null}
+      {grouped.map(([category, categoryItems], index) => (
+        <section key={category} className="print-block">
+          <h2 id={`${aisleId}-${index}`} tabIndex={-1} className={styles.categoryTitle}>
+            {category}
+          </h2>
+          <ul className={styles.list}>
+            {categoryItems.map((item) => (
+              <GroceryRow
+                key={item.id}
+                item={item}
+                checkboxId={checkboxId(item.id)}
+                onToggle={(trigger) => void toggleItem(item, trigger)}
+                onDetails={() => openDetails(item)}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
 
       {pantryChecks.length ? (
         <section className={styles.pantrySection}>
-          <h2 className={styles.pantryTitle}>Check the pantry</h2>
-          <p className={styles.pantryHint}>
-            These are things you said you usually have. MealHelp is asking rather
-            than assuming.
-          </p>
+          <h2 id={`${aisleId}-pantry`} tabIndex={-1} className={styles.pantryTitle}>Check the pantry</h2>
           <ul className={styles.pantryList}>
             {pantryChecks.map((item) => (
               <li key={item.id} className={styles.pantryRow}>
                 <span className={styles.pantryName}>
-                  {quantityText(item)} {item.name}
+                  {shoppingQuantityLabel(item)} {item.name}
                 </span>
                 <span className="row-tight">
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => void setPantryDecision(weekStart, item.id, true)}
+                    onClick={() => void changeList(() => setPantryDecision(weekStart, item.id, true), {
+                      message: `Already have ${item.name}`,
+                      run: () => restoreGroceryStatus(weekStart, item),
+                    })}
                   >
                     Have it
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => void setPantryDecision(weekStart, item.id, false)}
+                    onClick={() => void changeList(() => setPantryDecision(weekStart, item.id, false), {
+                      message: `Moved ${item.name} to your list`,
+                      run: () => restoreGroceryStatus(weekStart, item),
+                    })}
                   >
                     Need it
                   </button>
@@ -304,67 +432,137 @@ export function GroceryPage() {
         </section>
       ) : null}
 
-      {grouped.map(([category, categoryItems]) => (
-        <section key={category} className="print-block">
-          <h2 className={styles.categoryTitle}>{category}</h2>
-          <ul className={styles.list}>
-            {categoryItems.map((item) => (
-              <GroceryRow
-                key={item.id}
-                item={item}
-                recipesById={recipesById}
-                onToggle={() => void toggleGroceryItem(weekStart, item.id)}
-                onRemove={() => void removeGroceryItem(weekStart, item.id)}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
-
       {done.length ? (
         <section className={styles.completed}>
-          <button
-            type="button"
-            className={styles.completedToggle}
-            onClick={() => setShowCompleted((open) => !open)}
-            aria-expanded={showCompleted}
-          >
-            Completed ({done.length})
-          </button>
-          {showCompleted ? (
+          {needle ? (
+            <h2 className={styles.pantryTitle}>Done ({done.length})</h2>
+          ) : (
+            <button
+              type="button"
+              className={styles.completedToggle}
+              onClick={() => setShowCompleted((open) => !open)}
+              aria-expanded={showCompleted}
+            >
+              Done ({done.length})
+            </button>
+          )}
+          {showCompleted || needle ? (
             <>
               <ul className={styles.list}>
                 {done.map((item) => (
                   <GroceryRow
                     key={item.id}
                     item={item}
-                    recipesById={recipesById}
-                    onToggle={() => void toggleGroceryItem(weekStart, item.id)}
-                    onRemove={() => void removeGroceryItem(weekStart, item.id)}
+                    checkboxId={checkboxId(item.id)}
+                    onToggle={(trigger) => void toggleItem(item, trigger)}
+                    onDetails={() => openDetails(item)}
                   />
                 ))}
               </ul>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => void clearCheckedItems(weekStart)}
-              >
-                <Trash2 size={15} aria-hidden="true" />
-                Clear completed
-              </button>
+              {!needle ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => void clearDone()}
+                >
+                  <Trash2 size={15} aria-hidden="true" /> Clear checked items
+                </button>
+              ) : null}
             </>
           ) : null}
         </section>
       ) : null}
 
+      <Modal open={toolsOpen} title="List tools" onClose={() => setToolsOpen(false)}>
+        <div className={styles.toolBody}>
+          <div className="row-tight">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => void openMealIdea()}
+            >
+              <Dices size={17} aria-hidden="true" /> Meal idea
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setToolsOpen(false)
+                setShareOpen(true)
+              }}
+              disabled={!total}
+            >
+              <Share2 size={18} aria-hidden="true" /> Share list
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setToolsOpen(false)
+                setTab('pantry')
+              }}
+            >
+              Pantry
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => void regenerate()}>
+              <RefreshCw size={18} aria-hidden="true" /> Update from plan
+            </button>
+          </div>
+
+          {extras.length ? (
+            <section className={styles.extras} aria-label="Recipes added to this list">
+              <span className={styles.extrasLabel}>Also shopping for</span>
+              <ul className={styles.extrasList}>
+                {extras.map((extra) => (
+                  <li key={extra.recipeId} className={styles.extraChip}>
+                    <Link to={`/recipes/${extra.recipeId}`} className={styles.extraName}>
+                      {extra.recipeTitle}
+                      {extra.servings ? <span className="faint"> · {extra.servings} servings</span> : null}
+                    </Link>
+                    <button
+                      type="button"
+                      className={styles.extraRemove}
+                      onClick={() => void changeList(() => removeRecipeFromGroceryList(weekStart, extra.recipeId))}
+                      aria-label={`Take ${extra.recipeTitle} off the list`}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {toolsOpen && list?.items.length ? <CostPanel items={list.items} currency={settings.currency} /> : null}
+        </div>
+      </Modal>
+
+      {selectedItem ? (
+        <GroceryItemDetails
+          key={selectedItem.id}
+          item={selectedItem}
+          onClose={() => setDetail(undefined)}
+          onSave={(patch) => setGroceryItemDetails(weekStart, selectedItem.id, patch)}
+          onRemove={async () => {
+            const removed = await removeGroceryItem(weekStart, selectedItem.id)
+            if (!removed) return
+            setUndo({
+              week: weekStart,
+              message: `Removed ${selectedItem.name}`,
+              run: () => restoreGroceryItems(weekStart, [removed]),
+            })
+          }}
+        />
+      ) : null}
+
       <SurpriseSheet
-        open={surprising}
-        pool={fromTheList}
+        open={Boolean(mealIdeas)}
+        pool={mealIdeas ?? []}
         poolLabel="what you are already buying"
-        onClose={() => setSurprising(false)}
+        onClose={() => setMealIdeas(undefined)}
       />
 
-      {list ? (
+      {list && shareOpen ? (
         <ShareGroceryDialog
           open={shareOpen}
           list={list}
@@ -375,122 +573,49 @@ export function GroceryPage() {
   )
 }
 
-/**
- * One line of the shop, and what it is for.
- *
- * The thumbnails are the point: "Onions ×3" beside the chili and the tacos
- * says why the onions are on the list in the time it takes to look, where a
- * number in a circle only promises an explanation if you tap it. Tapping is
- * still there — it opens the exact lines the recipes wrote — but the common
- * question is answered without it.
- */
 function GroceryRow({
   item,
-  recipesById,
+  checkboxId,
   onToggle,
-  onRemove,
+  onDetails,
 }: {
   item: GroceryItem
-  recipesById: Map<string, Recipe>
-  onToggle: () => void
-  onRemove: () => void
+  checkboxId: string
+  onToggle: (trigger: HTMLInputElement) => void
+  onDetails: () => void
 }) {
-  const [showSources, setShowSources] = useState(false)
-  const recipeNames = [
-    ...new Set(item.sources.map((source) => source.recipeTitle)),
-  ]
-
-  // One thumbnail per recipe, in the order they were added, three at most:
-  // beyond that they stop being recognisable and start being noise.
-  const thumbs = [
-    ...new Map(
-      item.sources
-        .filter((source) => source.recipeId)
-        .map((source) => [source.recipeId as string, source]),
-    ).values(),
-  ].slice(0, 3)
-
+  const done = Boolean(item.checked || item.haveIt)
+  const quantity = shoppingQuantityLabel(item)
   return (
     <li className={styles.row}>
       <label className={styles.check}>
         <input
+          id={checkboxId}
           type="checkbox"
-          checked={item.checked}
-          onChange={onToggle}
+          checked={done}
+          onChange={(event) => onToggle(event.currentTarget)}
           className={styles.checkbox}
         />
-        <span className={item.checked ? styles.struck : undefined}>
-          <span className={styles.quantity}>{quantityText(item)}</span> {item.name}
-          {item.optional ? <span className="faint"> (optional)</span> : null}
+        <span className={done ? styles.struck : undefined}>
+          {item.name}
+          {item.optional ? <small className="muted"> (optional)</small> : null}
+          {item.haveIt ? <small className={styles.owned}>Already have it</small> : null}
         </span>
+        {quantity ? <span className={styles.quantity}>{quantity}</span> : null}
       </label>
-
-      <div className={styles.rowActions}>
-        {recipeNames.length ? (
-          <button
-            type="button"
-            className={styles.sourceToggle}
-            onClick={() => setShowSources((open) => !open)}
-            aria-expanded={showSources}
-            aria-label={`Why is ${item.name} on the list? ${recipeNames.join(', ')}`}
-          >
-            {thumbs.length ? (
-              <span className={styles.thumbs}>
-                {thumbs.map((source) => {
-                  const recipe = recipesById.get(source.recipeId as string)
-                  const art = recipe ? mealArt(recipe) : undefined
-                  return (
-                    <span
-                      key={source.recipeId}
-                      className={`${styles.thumb} ${
-                        art && art.kind === 'generated' ? styles[`palette${art.palette}`] : ''
-                      }`}
-                      title={source.recipeTitle}
-                    >
-                      {art?.kind === 'photo' ? (
-                        <img src={art.src} alt="" loading="lazy" />
-                      ) : (
-                        // No photograph to shrink, so the initial stands in:
-                        // at 22px an icon is mush, and a bare colour says
-                        // "three recipes" without saying which three.
-                        <span aria-hidden="true">{source.recipeTitle.trim().charAt(0)}</span>
-                      )}
-                    </span>
-                  )
-                })}
-                {recipeNames.length > thumbs.length ? (
-                  <span className={styles.moreCount}>+{recipeNames.length - thumbs.length}</span>
-                ) : null}
-              </span>
-            ) : (
-              recipeNames.length
-            )}
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className={styles.remove}
-          onClick={onRemove}
-          aria-label={`Remove ${item.name}`}
-        >
-          <Trash2 size={15} aria-hidden="true" />
-        </button>
-      </div>
-
-      {showSources ? (
-        <ul className={styles.sources}>
-          {item.sources.map((source, index) => (
-            <li key={`${source.recipeId ?? 'manual'}-${index}`}>
-              <strong>{source.recipeTitle}</strong>
-              <span className="faint"> · {source.originalText}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <button
+        type="button"
+        className={styles.itemDetails}
+        aria-label={`Details for ${item.name}`}
+        aria-haspopup="dialog"
+        onClick={onDetails}
+      >
+        <Ellipsis size={20} aria-hidden="true" />
+      </button>
     </li>
   )
 }
 
-function quantityText(item: GroceryItem): string {
-  return item.quantities.map(formatShoppingQuantity).filter(Boolean).join(' + ')
+function normalizeSearch(value: string): string {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
 }

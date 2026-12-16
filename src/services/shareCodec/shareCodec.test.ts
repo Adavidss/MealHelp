@@ -42,6 +42,11 @@ describe('shareCodec', () => {
     ])
   })
 
+  it('shares the edited shopping quantity and the pantry decision', () => {
+    const payload = groceryPayload([item({ quantityOverride: [{ freeform: 'family pack' }], haveIt: true })])
+    expect(readGroceryPayload(payload).items[0]).toMatchObject({ quantity: 'family pack', checked: true })
+  })
+
   it('round-trips a recipe, keeping the lines as written', () => {
     const recipe = makeRecipe({
       title: 'Slow Cooker Chicken Curry',

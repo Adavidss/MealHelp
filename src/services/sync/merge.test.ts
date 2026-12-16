@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mergeSettings, mergeSnapshots, toSnapshot } from './merge'
+import { mergeGroceryRecords, mergeSettings, mergeSnapshots, toSnapshot } from './merge'
 import type { SyncSnapshot } from '@/models'
 
 const EARLY = '2026-08-01T10:00:00.000Z'
@@ -104,6 +104,39 @@ describe('mergeSnapshots', () => {
     })
     expect(result.tables.recipes).toHaveLength(1)
     expect(result.writes).toEqual({})
+  })
+})
+
+describe('grocery line edits', () => {
+  it('keeps an earlier check-off when a second phone changes the aisle and quantity', () => {
+    const checked = {
+      id: 'list', updatedAt: EARLY,
+      items: [{ id: 'a', key: 'milk', category: 'Dairy & Eggs', checked: true, updatedAt: EARLY }],
+    }
+    const edited = {
+      id: 'list', updatedAt: LATE,
+      items: [{
+        id: 'b', key: 'milk', checked: false, category: 'Other',
+        aisleOverride: 'Other', quantityOverride: [{ amount: 2 }], detailsUpdatedAt: LATE,
+      }],
+    }
+    expect(mergeGroceryRecords(checked, edited)?.items).toMatchObject([{
+      checked: true, category: 'Other', quantityOverride: [{ amount: 2 }],
+    }])
+  })
+
+  it('keeps a deliberate quantity reset when the newer list was only checked off', () => {
+    const reset = {
+      id: 'list', updatedAt: EARLY,
+      items: [{ key: 'milk', quantityOverride: null, detailsUpdatedAt: EARLY }],
+    }
+    const checked = {
+      id: 'list', updatedAt: LATE,
+      items: [{ key: 'milk', checked: true, updatedAt: LATE, quantityOverride: [{ amount: 2 }] }],
+    }
+    expect(mergeGroceryRecords(reset, checked)?.items).toMatchObject([{
+      checked: true, quantityOverride: null,
+    }])
   })
 })
 

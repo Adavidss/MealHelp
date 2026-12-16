@@ -23,6 +23,25 @@ describe('aggregateGroceries', () => {
     expect(onions.name).toBe('Yellow onions')
   })
 
+  it('combines a routine ingredient with the same ingredient on the plan', () => {
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 eggs']) })
+    const routine: GroceryItem = {
+      id: 'routine-eggs',
+      key: 'egg',
+      name: 'Eggs',
+      quantities: [{ amount: 6 }],
+      category: 'Dairy & Eggs',
+      manual: true,
+      checked: false,
+      sources: [{ recipeTitle: 'Breakfast', originalText: '6 eggs' }],
+    }
+    const items = aggregateGroceries({ entries: [{ recipe }], routineItems: [routine] })
+    expect(items).toHaveLength(1)
+    expect(items[0].quantities).toEqual([{ amount: 8 }])
+    expect(items[0].sources.map((source) => source.recipeTitle)).toEqual([recipe.title, 'Breakfast'])
+    expect(mergeGroceryLists(items, items)).toHaveLength(1)
+  })
+
   it('writes names the way the recipes wrote them', () => {
     const items = aggregateGroceries({
       entries: [

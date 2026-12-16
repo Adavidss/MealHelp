@@ -28,8 +28,8 @@ export interface GroceryEntry {
 export interface AggregateOptions {
   entries: GroceryEntry[]
   pantry?: PantryItem[]
-  /** Items typed in by hand; carried through untouched. */
-  manualItems?: GroceryItem[]
+  /** Items from standing meal slots, once per week. */
+  routineItems?: GroceryItem[]
 }
 
 interface Accumulator {
@@ -50,7 +50,7 @@ interface Accumulator {
  * however many nights it feeds.
  */
 export function aggregateGroceries(options: AggregateOptions): GroceryItem[] {
-  const { entries, pantry = [], manualItems = [] } = options
+  const { entries, pantry = [], routineItems = [] } = options
 
   const pantryKeys = new Map(pantry.filter((p) => p.alwaysHave).map((p) => [p.key, p]))
   const accumulators = new Map<string, Accumulator>()
@@ -123,8 +123,20 @@ export function aggregateGroceries(options: AggregateOptions): GroceryItem[] {
     })
   }
 
-  items.push(...manualItems)
-  return sortGroceryItems(items)
+  const byKey = new Map(items.map((item) => [item.key, item]))
+  for (const routine of routineItems) {
+    const item = byKey.get(routine.key)
+    byKey.set(routine.key, item
+      ? {
+          ...item,
+          quantities: combineQuantities([...item.quantities, ...routine.quantities]),
+          sources: [...item.sources, ...routine.sources],
+          optional: undefined,
+          pantryStaple: false,
+        }
+      : routine)
+  }
+  return sortGroceryItems([...byKey.values()])
 }
 
 function servingFactor(recipe: Recipe, servings?: number): number {
@@ -194,12 +206,25 @@ export function mergeGroceryLists(
   const merged = next.map((item) => {
     const old = previousByKey.get(item.key)
     if (!old) return item
+    const manualPurchase = old.manualPurchase ?? explicitPurchase(old)
     return {
       ...item,
+      ...(manualPurchase ? {
+        manual: false,
+        manualPurchase,
+        quantities: combineQuantities([...item.quantities, ...manualPurchase.quantities]),
+        sources: [...item.sources, ...manualPurchase.sources],
+        pantryStaple: false,
+        optional: undefined,
+      } : {}),
       id: old.id,
       checked: old.checked,
       haveIt: old.haveIt,
       note: old.note ?? item.note,
+      category: old.aisleOverride ?? item.category,
+      aisleOverride: old.aisleOverride,
+      quantityOverride: old.quantityOverride,
+      detailsUpdatedAt: old.detailsUpdatedAt,
       // The tick is the old one, so its stamp is too: rebuilding the week must
       // not make this device look like it ticked everything just now, or a
       // sync would overwrite the other phone's real ticks with these.
@@ -209,8 +234,24 @@ export function mergeGroceryLists(
 
   const nextKeys = new Set(next.map((item) => item.key))
   for (const item of previous) {
-    if (item.manual && !nextKeys.has(item.key)) merged.push(item)
+    if (nextKeys.has(item.key)) continue
+    if (item.manualPurchase) {
+      merged.push({
+        ...item,
+        ...item.manualPurchase,
+        category: item.aisleOverride ?? item.manualPurchase.category,
+        manual: true,
+        manualPurchase: undefined,
+      })
+    } else if (item.manual) {
+      merged.push(item)
+    }
   }
 
   return sortGroceryItems(merged)
+}
+
+function explicitPurchase(item: GroceryItem): GroceryItem['manualPurchase'] {
+  if (!item.manual || !item.sources.some((source) => source.recipeTitle === 'Added by you')) return undefined
+  return { name: item.name, quantities: item.quantities, category: item.category, sources: item.sources }
 }

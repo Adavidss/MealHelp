@@ -8,7 +8,7 @@ import { getGroceryList } from '@/db/grocery'
 import type { PlannedMeal, PrintOptions, Recipe } from '@/models'
 import { MEAL_TYPE_LABELS } from '@/models'
 import { buildAppUrl, describeShare, groceryPayload } from '@/services/shareCodec'
-import { formatQuantity } from '@/services/unitConversion'
+import { shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { dayName, formatWeekRange, monthDay, startOfWeek, todayISO, weekDates } from '@/utils/date'
 import { QRCode } from '@/components/common/QRCode'
 import { mealTitle } from '@/features/planner/mealTitle'
@@ -175,7 +175,7 @@ export function PrintPage() {
               <ul className={styles.groceryList}>
                 {remaining.map((item) => (
                   <li key={item.id}>
-                    ☐ {item.quantities.map(formatQuantity).filter(Boolean).join(' + ')}{' '}
+                    ☐ {shoppingQuantityLabel(item)}{' '}
                     {item.name}
                   </li>
                 ))}

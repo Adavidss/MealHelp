@@ -1,6 +1,6 @@
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { GroceryItem, GroceryList, PlannedMeal, Recipe } from '@/models'
-import { formatQuantity } from '@/services/unitConversion'
+import { shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 
 /**
  * Share snapshots.
@@ -119,9 +119,9 @@ export function groceryPayload(
     w: weekStart,
     i: items.map((item) => [
       item.name,
-      item.quantities.map(formatQuantity).filter(Boolean).join(' + '),
+      shoppingQuantityLabel(item),
       item.category,
-      item.checked ? 1 : 0,
+      item.checked || item.haveIt ? 1 : 0,
     ]),
   }
   return { version: 1, type: 'grocery', data: wire }

@@ -3,13 +3,19 @@ import { db } from './database'
 import {
   addManualGroceryItem,
   addRecipeToGroceryList,
+  copyGroceryItems,
   generateGroceryList,
   getGroceryList,
+  rebuildGroceryList,
   removeRecipeFromGroceryList,
+  setGroceryItemDetails,
+  setPantryDecision,
   toggleGroceryItem,
 } from './grocery'
 import { addPlannedMeal, getOrCreatePlan } from './plans'
 import { ingredientsFrom, makeRecipe } from '@/test/factories'
+import { parseShoppingQuantity, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { priceOfItem } from '@/services/pricing'
 
 const WEEK = '2026-08-17'
 
@@ -141,5 +147,113 @@ describe('adding a recipe to the grocery list', () => {
     const rebuilt = await generateGroceryList(WEEK, [])
 
     expect(rebuilt.items).toEqual([])
+  })
+})
+
+describe('shopping from an existing list', () => {
+  it('keeps a saved recipe, aisle override and quick add when the list is rebuilt during a check-off', async () => {
+    const soup = makeRecipe({ ingredients: ingredientsFrom(['1 yellow onion']) })
+    await db.recipes.put(soup)
+    const { items: [onion] } = await addRecipeToGroceryList(WEEK, soup)
+
+    await Promise.all([
+      setGroceryItemDetails(WEEK, onion.id, { category: 'Other' }),
+      generateGroceryList(WEEK, []),
+      addManualGroceryItem(WEEK, 'paper towels'),
+      toggleGroceryItem(WEEK, onion.id),
+    ])
+
+    const list = await getGroceryList(WEEK)
+    expect(names(list?.items ?? [])).toEqual(['Paper towels', 'Yellow onion'])
+    expect(list?.items.find((item) => item.id === onion.id)).toMatchObject({
+      category: 'Other',
+      checked: true,
+    })
+    expect(await db.recipes.get(soup.id)).toEqual(soup)
+  })
+
+  it('keeps an edited quantity through recipe rebuilds and resets to the latest calculation', async () => {
+    const recipe = makeRecipe({ servings: 2, ingredients: ingredientsFrom(['1 lb chicken breast']) })
+    await db.recipes.put(recipe)
+    const initial = await addRecipeToGroceryList(WEEK, recipe)
+    const id = initial.items[0].id
+
+    await setGroceryItemDetails(WEEK, id, { quantityOverride: parseShoppingQuantity('2 1/2 lb') })
+    const rebuilt = await addRecipeToGroceryList(WEEK, recipe, { servings: 8 })
+    const item = rebuilt.items[0]
+    expect(item.quantities).toEqual([{ amount: 4, unit: 'lb' }])
+    expect(shoppingQuantityLabel(item)).toBe('2 1/2 lbs')
+    expect(priceOfItem(item, { own: { price: 2, unit: 'lb' } }).amount).toBe(5)
+
+    await setGroceryItemDetails(WEEK, id, { quantityOverride: null })
+    expect(shoppingQuantityLabel((await getGroceryList(WEEK))!.items[0])).toBe('4 lbs')
+    expect(await db.recipes.get(recipe.id)).toEqual(recipe)
+  })
+
+  it('keeps a hand-added purchase when overlapping recipe ingredients are added and removed', async () => {
+    await addManualGroceryItem(WEEK, '4 limes')
+    const initial = (await getGroceryList(WEEK))!.items[0]
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 limes']) })
+    await db.recipes.put(recipe)
+
+    const combined = await addRecipeToGroceryList(WEEK, recipe)
+    expect(combined.items).toHaveLength(1)
+    expect(combined.items[0]).toMatchObject({ id: initial.id, quantities: [{ amount: 6 }] })
+    expect(combined.items[0].sources.map((source) => source.recipeTitle)).toEqual([recipe.title, 'Added by you'])
+
+    await generateGroceryList(WEEK, [])
+    const after = await removeRecipeFromGroceryList(WEEK, recipe.id)
+    expect(after?.items).toMatchObject([{ ...initial }])
+    expect(await db.recipes.get(recipe.id)).toEqual(recipe)
+  })
+
+  it('keeps shopping qualifiers and a quantity range from quick add', async () => {
+    await addManualGroceryItem(WEEK, '2-3 apples, Honeycrisp')
+    await addManualGroceryItem(WEEK, '2 apples, Granny Smith')
+    const items = (await getGroceryList(WEEK))!.items
+    expect(names(items)).toEqual(['Apples, Granny Smith', 'Apples, Honeycrisp'])
+    expect(shoppingQuantityLabel(items[1])).toBe('2–3')
+  })
+
+  it('copies a shared purchase without dropping a package label or the sender’s aisle', async () => {
+    const purchase = { name: 'Chicken drumsticks', quantity: 'family pack', category: 'Frozen' }
+    await copyGroceryItems(WEEK, [purchase, purchase])
+    expect((await getGroceryList(WEEK))?.items).toMatchObject([{
+      name: purchase.name,
+      quantities: [{ freeform: purchase.quantity }],
+      category: 'Frozen',
+    }])
+  })
+
+  it('refreshes a cleared plan and keeps items added by hand', async () => {
+    const stew = makeRecipe({ ingredients: ingredientsFrom(['1 carrot']) })
+    await db.recipes.put(stew)
+    const plan = await getOrCreatePlan(WEEK)
+    await addPlannedMeal({
+      planId: plan.id, date: WEEK, mealType: 'dinner', kind: 'recipe', recipeId: stew.id,
+    })
+    await rebuildGroceryList(WEEK)
+    await addManualGroceryItem(WEEK, 'milk')
+    expect(names((await getGroceryList(WEEK))?.items ?? [])).toEqual(['Carrot', 'Milk'])
+    await db.plannedMeals.where('planId').equals(plan.id).delete()
+    expect(names((await rebuildGroceryList(WEEK))?.items ?? [])).toEqual(['Milk'])
+  })
+
+  it('puts a pantry item back when unchecked or re-added without duplicating it', async () => {
+    await addManualGroceryItem(WEEK, '2 apples')
+    const list = await getGroceryList(WEEK)
+    const apple = list!.items[0]
+    await db.groceryLists.put({ ...list!, items: [{ ...apple, pantryStaple: true }] })
+
+    await setPantryDecision(WEEK, apple.id, true)
+    await toggleGroceryItem(WEEK, apple.id)
+    expect((await getGroceryList(WEEK))?.items[0]).toMatchObject({ checked: false, haveIt: false })
+    expect(await addManualGroceryItem(WEEK, 'apples')).toBe('already-listed')
+
+    await setPantryDecision(WEEK, apple.id, true)
+    expect(await addManualGroceryItem(WEEK, 'apples')).toBe('restored')
+    expect((await getGroceryList(WEEK))?.items).toMatchObject([
+      { id: apple.id, checked: false, haveIt: false, quantities: [{ amount: 2 }] },
+    ])
   })
 })

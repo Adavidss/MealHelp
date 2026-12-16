@@ -1,5 +1,6 @@
 import type { GroceryItem, GroceryQuantity } from '@/models'
 import { convert, dimensionOf, normalizeUnit } from '@/services/unitConversion'
+import { groceryQuantities } from '@/services/groceryAggregator/shoppingQuantity'
 import { findFood, gramsOf } from '@/services/nutrition'
 import { findPrice, type PriceEntry } from './priceTable'
 
@@ -117,7 +118,8 @@ export function priceOfItem(item: GroceryItem, source: PriceSource = {}): ItemPr
   if (!entry) return { reason: 'unknown-item' }
   const origin: PriceOrigin = source.own ? 'own' : 'table'
 
-  if (!item.quantities.length) {
+  const quantities = groceryQuantities(item)
+  if (!quantities.length) {
     // No quantity at all — "salt" — is still one of the thing, which is what
     // ends up in the basket.
     return { amount: entry.price, origin }
@@ -125,7 +127,7 @@ export function priceOfItem(item: GroceryItem, source: PriceSource = {}): ItemPr
 
   let total = 0
   let priced = false
-  for (const quantity of item.quantities) {
+  for (const quantity of quantities) {
     const units = unitsNeeded(quantity, entry, item.key || item.name)
     if (units == null) continue
     total += units * entry.price

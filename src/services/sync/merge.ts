@@ -1,4 +1,4 @@
-import type { SyncSnapshot, Tombstone } from '@/models'
+import type { GroceryQuantity, SyncSnapshot, Tombstone } from '@/models'
 import { DEVICE_ONLY_SETTINGS, SYNCED_TABLES, SYNC_VERSION } from '@/models'
 
 /**
@@ -64,6 +64,10 @@ interface GroceryItemish {
   checked?: boolean
   haveIt?: boolean
   note?: string
+  aisleOverride?: string
+  quantityOverride?: GroceryQuantity[] | null
+  detailsUpdatedAt?: string
+  category?: string
   updatedAt?: string
   [field: string]: unknown
 }
@@ -81,6 +85,10 @@ function itemStamp(item: GroceryItemish): string {
   return (item.updatedAt as string) ?? ''
 }
 
+function groceryDetailsStamp(item: GroceryItemish): string {
+  return item.detailsUpdatedAt ?? (item.aisleOverride ? itemStamp(item) : '')
+}
+
 /**
  * Two people shopping from one list.
  *
@@ -92,8 +100,8 @@ function itemStamp(item: GroceryItemish): string {
  * So the two halves of a list are settled differently. *Which lines exist* is
  * structural — a rebuilt or edited list replaces an older one wholesale, which
  * is what makes removing a line and regenerating the week work at all. *What
- * state each line is in* is per line, and the newer tick wins wherever it was
- * made. A line the other phone removed a moment before yours was rebuilt comes
+ * state each line is in* is per line. Check-offs and shopping detail edits
+ * each use their own timestamp. A line the other phone removed a moment before yours was rebuilt comes
  * back, which is visible and fixable; a tick that vanishes is neither.
  */
 export function mergeGroceryRecords(
@@ -118,16 +126,24 @@ export function mergeGroceryRecords(
   const items = baseItems.map((item) => {
     const match = item.key ? theirs.get(item.key) : undefined
     if (!match) return item
-    const mine = itemStamp(item)
-    const yours = itemStamp(match)
-    if (yours <= mine) return item
+    const newerStatus = itemStamp(match) > itemStamp(item)
+    const newerDetails = groceryDetailsStamp(match) > groceryDetailsStamp(item)
+    if (!newerStatus && !newerDetails) return item
     changed = true
     return {
       ...item,
-      checked: match.checked,
-      haveIt: match.haveIt,
-      note: match.note,
-      updatedAt: yours,
+      ...(newerStatus ? {
+        checked: match.checked,
+        haveIt: match.haveIt,
+        note: match.note,
+        updatedAt: match.updatedAt,
+      } : {}),
+      ...(newerDetails ? {
+        aisleOverride: match.aisleOverride ?? item.aisleOverride,
+        category: match.aisleOverride ?? item.category,
+        quantityOverride: match.quantityOverride === undefined ? item.quantityOverride : match.quantityOverride,
+        detailsUpdatedAt: match.detailsUpdatedAt,
+      } : {}),
     }
   })
 

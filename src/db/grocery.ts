@@ -1,9 +1,11 @@
 import { db, loadSettings } from './database'
+import { GROCERY_CATEGORIES } from '@/models'
 import type {
   GroceryCategory,
   GroceryExtra,
   GroceryItem,
   GroceryList,
+  GroceryQuantity,
   PlannedMeal,
   Recipe,
 } from '@/models'
@@ -18,7 +20,8 @@ import {
   normalizeIngredientKey,
   parseIngredient,
 } from '@/services/ingredientParser'
-import { formatShoppingQuantity } from '@/services/unitConversion'
+import { parseShoppingQuantity, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
+import { formatQuantityRange } from '@/services/unitConversion'
 import { newId, nowISO } from '@/utils/id'
 
 export async function getGroceryList(
@@ -117,6 +120,14 @@ async function entriesFromExtras(extras: GroceryExtra[] = []): Promise<GroceryEn
   return entries
 }
 
+// Rebuilds and taps share the grocery-list write lock. A rebuild must merge
+// against the latest checked state and keep items added while shopping.
+function groceryBuild<T>(build: () => Promise<T>): Promise<T> {
+  return db.transaction('rw', [
+    db.groceryLists, db.recipes, db.pantryItems, db.settings, db.mealPlans, db.plannedMeals,
+  ], build)
+}
+
 /**
  * Builds the week's list from the meals that actually involve cooking, plus
  * any recipes added to the week's shopping by hand.
@@ -126,37 +137,39 @@ export async function generateGroceryList(
   meals: PlannedMeal[],
   options: { planId?: string; keepChecked?: boolean; extras?: GroceryExtra[] } = {},
 ): Promise<GroceryList> {
-  const existing = await getGroceryList(weekStart)
-  const extras = options.extras ?? existing?.extras ?? []
+  return groceryBuild(async () => {
+    const existing = await getGroceryList(weekStart)
+    const extras = options.extras ?? existing?.extras ?? []
 
-  const entries = [...(await entriesFromMeals(meals)), ...(await entriesFromExtras(extras))]
-  const pantry = await db.pantryItems.toArray()
+    const entries = [...(await entriesFromMeals(meals)), ...(await entriesFromExtras(extras))]
+    const pantry = await db.pantryItems.toArray()
 
-  const generated = aggregateGroceries({
-    entries,
-    pantry,
-    manualItems: await routineItems(meals),
+    const generated = aggregateGroceries({
+      entries,
+      pantry,
+      routineItems: await routineItems(meals),
+    })
+    const items =
+      existing && options.keepChecked !== false
+        ? mergeGroceryLists(existing.items, generated)
+        : generated
+
+    const now = nowISO()
+    const list: GroceryList = {
+      id: existing?.id ?? newId('gl'),
+      planId: options.planId ?? existing?.planId,
+      weekStart,
+      items,
+      extras: extras.length ? extras : undefined,
+      categoryOrder: existing?.categoryOrder,
+      generatedAt: now,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    }
+
+    await db.groceryLists.put(list)
+    return list
   })
-  const items =
-    existing && options.keepChecked !== false
-      ? mergeGroceryLists(existing.items, generated)
-      : generated
-
-  const now = nowISO()
-  const list: GroceryList = {
-    id: existing?.id ?? newId('gl'),
-    planId: options.planId ?? existing?.planId,
-    weekStart,
-    items,
-    extras: extras.length ? extras : undefined,
-    categoryOrder: existing?.categoryOrder,
-    generatedAt: now,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-  }
-
-  await db.groceryLists.put(list)
-  return list
 }
 
 /** The week's planned meals, for rebuilding the list without the caller having them to hand. */
@@ -165,6 +178,15 @@ async function mealsForWeek(weekStart: string): Promise<{ planId?: string; meals
   if (!plan) return { meals: [] }
   const meals = await db.plannedMeals.where('planId').equals(plan.id).toArray()
   return { planId: plan.id, meals }
+}
+
+export async function rebuildGroceryList(weekStart: string): Promise<GroceryList | undefined> {
+  return groceryBuild(async () => {
+    const { planId, meals } = await mealsForWeek(weekStart)
+    const list = await getGroceryList(weekStart)
+    if (!planId && !list?.planId && !list?.extras?.length) return undefined
+    return generateGroceryList(weekStart, meals, { planId })
+  })
 }
 
 export interface AddRecipeOptions {
@@ -183,22 +205,24 @@ export async function addRecipeToGroceryList(
   recipe: Recipe,
   options: AddRecipeOptions = {},
 ): Promise<GroceryList> {
-  const existing = await getGroceryList(weekStart)
-  const extra: GroceryExtra = {
-    recipeId: recipe.id,
-    recipeTitle: recipe.title,
-    servings: options.servings,
-    excludedIngredientIds: options.excludedIngredientIds?.length
-      ? options.excludedIngredientIds
-      : undefined,
-    addedAt: nowISO(),
-  }
-  const extras = [
-    ...(existing?.extras ?? []).filter((entry) => entry.recipeId !== recipe.id),
-    extra,
-  ]
-  const { planId, meals } = await mealsForWeek(weekStart)
-  return generateGroceryList(weekStart, meals, { planId, extras })
+  return groceryBuild(async () => {
+    const existing = await getGroceryList(weekStart)
+    const extra: GroceryExtra = {
+      recipeId: recipe.id,
+      recipeTitle: recipe.title,
+      servings: options.servings,
+      excludedIngredientIds: options.excludedIngredientIds?.length
+        ? options.excludedIngredientIds
+        : undefined,
+      addedAt: nowISO(),
+    }
+    const extras = [
+      ...(existing?.extras ?? []).filter((entry) => entry.recipeId !== recipe.id),
+      extra,
+    ]
+    const { planId, meals } = await mealsForWeek(weekStart)
+    return generateGroceryList(weekStart, meals, { planId, extras })
+  })
 }
 
 /** Takes a hand-added recipe off the week's shopping and rebuilds the list without it. */
@@ -206,11 +230,13 @@ export async function removeRecipeFromGroceryList(
   weekStart: string,
   recipeId: string,
 ): Promise<GroceryList | undefined> {
-  const existing = await getGroceryList(weekStart)
-  if (!existing?.extras?.some((entry) => entry.recipeId === recipeId)) return existing
-  const extras = existing.extras.filter((entry) => entry.recipeId !== recipeId)
-  const { planId, meals } = await mealsForWeek(weekStart)
-  return generateGroceryList(weekStart, meals, { planId, extras })
+  return groceryBuild(async () => {
+    const existing = await getGroceryList(weekStart)
+    if (!existing?.extras?.some((entry) => entry.recipeId === recipeId)) return existing
+    const extras = existing.extras.filter((entry) => entry.recipeId !== recipeId)
+    const { planId, meals } = await mealsForWeek(weekStart)
+    return generateGroceryList(weekStart, meals, { planId, extras })
+  })
 }
 
 /** A line the shopper just changed, stamped so a sync can tell whose is newer. */
@@ -222,23 +248,41 @@ async function mutate(
   weekStart: string,
   change: (items: GroceryItem[]) => GroceryItem[],
 ): Promise<GroceryList> {
-  const list = await getOrCreateGroceryList(weekStart)
-  const next: GroceryList = {
-    ...list,
-    items: change(list.items),
-    updatedAt: nowISO(),
-  }
-  await db.groceryLists.put(next)
-  return next
+  return db.transaction('rw', db.groceryLists, async () => {
+    const list = await getOrCreateGroceryList(weekStart)
+    const items = change(list.items)
+    if (items === list.items) return list
+    const next: GroceryList = { ...list, items, updatedAt: nowISO() }
+    await db.groceryLists.put(next)
+    return next
+  })
 }
 
 export async function toggleGroceryItem(
   weekStart: string,
   itemId: string,
+  checked?: boolean,
 ): Promise<void> {
   await mutate(weekStart, (items) =>
+    items.map((item) => {
+      if (item.id !== itemId) return item
+      const wasDone = Boolean(item.checked || item.haveIt)
+      const next = checked ?? !wasDone
+      return next === wasDone ? item : touched({
+        ...item,
+        checked: next,
+        haveIt: item.haveIt ? false : item.haveIt,
+      })
+    }),
+  )
+}
+
+export async function restoreGroceryStatus(weekStart: string, previous: GroceryItem): Promise<void> {
+  await mutate(weekStart, (items) =>
     items.map((item) =>
-      item.id === itemId ? touched({ ...item, checked: !item.checked }) : item,
+      item.id === previous.id
+        ? touched({ ...item, checked: previous.checked, haveIt: previous.haveIt })
+        : item,
     ),
   )
 }
@@ -258,63 +302,143 @@ export async function setPantryDecision(
   )
 }
 
+type AddPurchaseResult = 'added' | 'restored' | 'already-listed'
+
+function manualItem(
+  name: string,
+  quantities: GroceryQuantity[],
+  category: GroceryCategory,
+  originalText: string,
+): GroceryItem {
+  return {
+    id: newId('gi'),
+    key: normalizeIngredientKey(name),
+    name: capitalize(name),
+    quantities,
+    category,
+    checked: false,
+    manual: true,
+    updatedAt: nowISO(),
+    sources: [{ recipeTitle: 'Added by you', originalText }],
+  }
+}
+
+/** Add to a working copy so multiple purchases can be committed together. */
+function includePurchase(items: GroceryItem[], purchase: GroceryItem): AddPurchaseResult {
+  const index = items.findIndex((item) => item.key === purchase.key)
+  const existing = items[index]
+  if (!existing) {
+    items.push(purchase)
+    return 'added'
+  }
+
+  const needsPantryCheck = existing.pantryStaple && existing.haveIt === undefined
+  if (!existing.checked && !existing.haveIt && !needsPantryCheck) return 'already-listed'
+  items[index] = touched({ ...existing, checked: false, haveIt: false })
+  return 'restored'
+}
+
 /** Adds anything at all — the list is the user's actual shopping list. */
 export async function addManualGroceryItem(
   weekStart: string,
   text: string,
   category?: GroceryCategory,
-): Promise<void> {
+): Promise<AddPurchaseResult | undefined> {
   const trimmed = text.trim()
   if (!trimmed) return
 
-  const parsed = parseIngredient(trimmed)
-  const key = normalizeIngredientKey(parsed.ingredientName || trimmed)
-
+  const parsed = parseIngredient(trimmed, undefined, { keepShoppingName: true })
+  const name = parsed.ingredientName || trimmed
+  let quantities: GroceryQuantity[] = []
+  if (parsed.quantity != null) {
+    quantities = parsed.quantityMax == null
+      ? [{ amount: parsed.quantity, unit: parsed.unit }]
+      : [{ freeform: formatQuantityRange(parsed.quantity, parsed.quantityMax, parsed.unit) }]
+  }
+  const purchase = manualItem(name, quantities, category ?? categorizeIngredient(name), trimmed)
+  let result: AddPurchaseResult = 'already-listed'
   await mutate(weekStart, (items) => {
-    const existing = items.find((item) => item.key === key)
-    if (existing) {
-      // Already on the list from a recipe: note it rather than duplicating.
-      return items.map((item) =>
-        item.id === existing.id
-          ? {
-              ...item,
-              sources: [
-                ...item.sources,
-                { recipeTitle: 'Added by you', originalText: trimmed },
-              ],
-            }
-          : item,
-      )
-    }
+    const next = [...items]
+    result = includePurchase(next, purchase)
+    return result === 'already-listed' ? items : sortGroceryItems(next)
+  })
+  return result
+}
 
-    const item: GroceryItem = {
-      id: newId('gi'),
-      key,
-      updatedAt: nowISO(),
-      name: capitalize(parsed.ingredientName || trimmed),
-      quantities:
-        parsed.quantity != null
-          ? [{ amount: parsed.quantity, unit: parsed.unit }]
-          : [],
-      category:
-        category ?? (categorizeIngredient(parsed.ingredientName || trimmed) as GroceryCategory),
-      checked: false,
-      manual: true,
-      sources: [{ recipeTitle: 'Added by you', originalText: trimmed }],
+/** Shared quantities and aisle labels are already separate from the item name. */
+export async function copyGroceryItems(
+  weekStart: string,
+  purchases: { name: string; quantity: string; category: string }[],
+): Promise<void> {
+  if (!purchases.length) return
+  await mutate(weekStart, (items) => {
+    const next = [...items]
+    let changed = false
+    for (const purchase of purchases) {
+      const name = purchase.name.trim()
+      if (!name) continue
+      const aisle = GROCERY_CATEGORIES.find((category) => category === purchase.category)
+      const quantity = purchase.quantity.split(' + ').flatMap(parseShoppingQuantity)
+      const item = manualItem(name, quantity, aisle ?? categorizeIngredient(name), `${purchase.quantity} ${name}`.trim())
+      if (includePurchase(next, item) !== 'already-listed') changed = true
     }
-    return sortGroceryItems([...items, item])
+    return changed ? sortGroceryItems(next) : items
   })
 }
 
 export async function removeGroceryItem(
   weekStart: string,
   itemId: string,
-): Promise<void> {
-  await mutate(weekStart, (items) => items.filter((item) => item.id !== itemId))
+): Promise<GroceryItem | undefined> {
+  let removed: GroceryItem | undefined
+  await mutate(weekStart, (items) => {
+    removed = items.find((item) => item.id === itemId)
+    return removed ? items.filter((item) => item.id !== itemId) : items
+  })
+  return removed
 }
 
-export async function clearCheckedItems(weekStart: string): Promise<void> {
-  await mutate(weekStart, (items) => items.filter((item) => !item.checked))
+export async function restoreGroceryItems(weekStart: string, previous: GroceryItem[]): Promise<void> {
+  await mutate(weekStart, (items) => {
+    const existingIds = new Set(items.map((item) => item.id))
+    const existingKeys = new Set(items.map((item) => item.key))
+    const missing = previous.filter((item) => !existingIds.has(item.id) && !existingKeys.has(item.key))
+    return missing.length ? sortGroceryItems([...items, ...missing.map(touched)]) : items
+  })
+}
+
+export interface GroceryItemDetailsPatch {
+  category?: GroceryCategory
+  quantityOverride?: GroceryQuantity[] | null
+}
+
+export async function setGroceryItemDetails(
+  weekStart: string,
+  itemId: string,
+  patch: GroceryItemDetailsPatch,
+): Promise<void> {
+  await mutate(weekStart, (items) =>
+    sortGroceryItems(items.map((item) =>
+      item.id === itemId
+        ? {
+            ...item,
+            category: patch.category ?? item.category,
+            aisleOverride: patch.category ?? item.aisleOverride,
+            quantityOverride: patch.quantityOverride === undefined ? item.quantityOverride : patch.quantityOverride,
+            detailsUpdatedAt: nowISO(),
+          }
+        : item,
+    )),
+  )
+}
+
+export async function clearCheckedItems(weekStart: string): Promise<GroceryItem[]> {
+  let removed: GroceryItem[] = []
+  await mutate(weekStart, (items) => {
+    removed = items.filter((item) => item.checked || item.haveIt)
+    return removed.length ? items.filter((item) => !item.checked && !item.haveIt) : items
+  })
+  return removed
 }
 
 export async function uncheckAll(weekStart: string): Promise<void> {
@@ -339,7 +463,7 @@ export async function setGroceryCategoryOrder(
 /** Plain-text list, for sharing into a message or a notes app. */
 export function groceryListToText(list: GroceryList): string {
   const byCategory = new Map<string, GroceryItem[]>()
-  for (const item of list.items) {
+  for (const item of sortGroceryItems(list.items, list.categoryOrder)) {
     if (item.checked || item.haveIt) continue
     const bucket = byCategory.get(item.category) ?? []
     bucket.push(item)
@@ -350,7 +474,7 @@ export function groceryListToText(list: GroceryList): string {
   for (const [category, items] of byCategory) {
     lines.push(category)
     for (const item of items) {
-      const quantity = item.quantities.map(formatShoppingQuantity).filter(Boolean).join(' + ')
+      const quantity = shoppingQuantityLabel(item)
       lines.push(`  - ${quantity ? `${quantity} ` : ''}${item.name}`)
     }
     lines.push('')
