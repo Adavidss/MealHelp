@@ -148,6 +148,42 @@ describe('grocery line edits', () => {
     expect(mergeGroceryRecords(quantityEdit, aisleEdit)).toEqual(merged)
   })
 
+  it('keeps a newer plan rebuild when an older copy of the list has a later aisle edit', () => {
+    const original = '2026-07-31T10:00:00.000Z'
+    const review = { covered: [{ amount: 2 }], wasArchived: true }
+    const rebuilt = {
+      id: 'list', updatedAt: EARLY, generatedAt: EARLY,
+      items: [{ key: 'lemons', quantities: [{ amount: 4 }], checked: false, quantityReview: review, updatedAt: EARLY }],
+    }
+    const edited = {
+      id: 'list', updatedAt: LATE, generatedAt: original,
+      items: [{
+        key: 'lemons', quantities: [{ amount: 2 }], checked: true, archived: true, updatedAt: original,
+        aisleOverride: 'Frozen', category: 'Frozen', aisleUpdatedAt: LATE,
+      }],
+    }
+    const merged = mergeGroceryRecords(rebuilt, edited)
+    expect(merged).toMatchObject({
+      updatedAt: LATE, generatedAt: EARLY,
+      items: [{ key: 'lemons', quantities: [{ amount: 4 }], checked: false, quantityReview: review, category: 'Frozen' }],
+    })
+    expect(mergeGroceryRecords(edited, rebuilt)).toEqual(merged)
+    expect(mergeGroceryRecords(merged, edited)).toEqual(merged)
+  })
+
+  it('honors a later explicit removal of a generated row, even when the older copy made it', () => {
+    const rebuilt = {
+      id: 'list', updatedAt: EARLY, generatedAt: EARLY,
+      items: [{ key: 'lemons', quantities: [{ amount: 4 }] }, { key: 'bananas', quantities: [{ amount: 2 }] }],
+    }
+    const edited = {
+      id: 'list', updatedAt: LATE, generatedAt: '2026-07-31T10:00:00.000Z',
+      items: [],
+      removedPurchases: { lemons: LATE },
+    }
+    expect(mergeGroceryRecords(rebuilt, edited)?.items).toEqual([rebuilt.items[1]])
+  })
+
   it('keeps a deliberate quantity reset when the newer list was only checked off', () => {
     const reset = {
       id: 'list', updatedAt: EARLY,

@@ -82,23 +82,29 @@ function quantityStamp(item: GroceryItem): string {
 }
 
 /**
- * Merge item states independently. The newer list supplies recipe-derived rows.
- * Explicit purchases carry their own add and removal times to survive offline shopping.
+ * Merge item states independently. The last rebuild supplies recipe-derived
+ * rows, while item edits and explicit purchases carry their own timestamps.
  */
 export function mergeGroceryRecords(
   local: Record_ | undefined,
   remote: Record_ | undefined,
   recoverLegacyPurchases = false,
 ): Record_ | undefined {
-  const base = newer(local, remote)
-  if (!base) return undefined
-  const other = base === local ? remote : local
-  if (!other) return base
+  const latest = newer(local, remote)
+  if (!latest) return undefined
+  const earlier = latest === local ? remote : local
+  if (!earlier) return latest
+
+  const earlierRebuiltLater = typeof earlier.generatedAt === 'string' &&
+    typeof latest.generatedAt === 'string' && earlier.generatedAt > latest.generatedAt
+  const base = earlierRebuiltLater ? earlier : latest
+  const other = earlierRebuiltLater ? latest : earlier
+  const builtAt = typeof base.generatedAt === 'string' ? base.generatedAt : ''
 
   const baseItems = (base.items as GroceryItem[] | undefined) ?? []
   const otherItems = (other.items as GroceryItem[] | undefined) ?? []
   const removed = new Map(Object.entries((base.removedPurchases as Record<string, string> | undefined) ?? {}))
-  let changed = false
+  let changed = earlierRebuiltLater
   const otherRemovals = (other.removedPurchases as Record<string, string> | undefined) ?? {}
   for (const [key, stamp] of Object.entries(otherRemovals)) {
     if (stamp <= (removed.get(key) ?? '')) continue
@@ -113,9 +119,10 @@ export function mergeGroceryRecords(
 
   const isRemoved = (item: GroceryItem) => {
     const stamp = removed.get(item.key)
-    return Boolean(stamp && (item.purchaseAddedAt
-      ? stamp >= item.purchaseAddedAt
-      : item.manual && item.sources?.some((source) => source.recipeTitle === 'Added by you')))
+    if (!stamp) return false
+    if (item.purchaseAddedAt) return stamp >= item.purchaseAddedAt
+    if (item.manual) return Boolean(item.sources?.some((source) => source.recipeTitle === 'Added by you'))
+    return Boolean(builtAt && stamp >= builtAt && stamp >= itemStamp(item))
   }
   const items: GroceryItem[] = []
   const seen = new Set<string>()
@@ -180,7 +187,13 @@ export function mergeGroceryRecords(
     changed = true
   }
 
-  return changed ? { ...base, items, removedPurchases: Object.fromEntries(removed) } : base
+  return changed ? {
+    ...latest,
+    generatedAt: base.generatedAt,
+    extras: base.extras,
+    items,
+    removedPurchases: Object.fromEntries(removed),
+  } : latest
 }
 
 export interface MergeResult {

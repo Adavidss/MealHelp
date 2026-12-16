@@ -266,9 +266,11 @@ async function mutate(
     }
     const next: GroceryList = {
       ...list,
-      items: items.map((item) => !before.has(item.id) && (item.manual || item.manualPurchase)
-        ? { ...item, purchaseAddedAt: stamp }
-        : item),
+      items: items.map((item) => {
+        if (before.has(item.id)) return item
+        if (item.manual || item.manualPurchase) return { ...item, purchaseAddedAt: stamp }
+        return removed.has(item.key) ? { ...item, updatedAt: stamp } : item
+      }),
       removedPurchases: removed.size ? Object.fromEntries(removed) : undefined,
       updatedAt: stamp,
     }

@@ -323,6 +323,8 @@ async function checkPinnedPreview() {
   const recipes = await readTable('recipes')
   assert.equal(recipes.length, 1)
   const { timesPlanned, lastPlannedAt, updatedAt, ...content } = recipes[0]
+  assert.equal(updatedAt, lastPlannedAt ?? recipe.updatedAt)
+  assert.ok(timesPlanned === undefined || (Number.isInteger(timesPlanned) && timesPlanned > 0))
   assert.deepEqual({ ...content, updatedAt: recipe.updatedAt }, recipe)
   recipeBeforeBackup = recipes
   process.stdout.write('Quick planning preview and acceptance preserved a pinned meal’s identity, servings, and notes.\n')

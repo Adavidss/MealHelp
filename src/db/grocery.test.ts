@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { db } from './database'
 import {
   addManualGroceryItem,
@@ -8,7 +8,9 @@ import {
   generateGroceryList,
   getGroceryList,
   rebuildGroceryList,
+  removeGroceryItem,
   removeRecipeFromGroceryList,
+  restoreGroceryItems,
   restoreGroceryStatus,
   setGroceryItemDetails,
   setPantryDecision,
@@ -311,6 +313,21 @@ describe('rebuilding after shopping', () => {
 })
 
 describe('grocery undo', () => {
+  it('records undo of a removal after the removal even in the same millisecond', async () => {
+    vi.setSystemTime(new Date('2026-08-17T10:00:00.000Z'))
+    try {
+      const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 lemons']) })
+      await db.recipes.put(recipe)
+      const initial = await addRecipeToGroceryList(WEEK, recipe)
+      const removed = await removeGroceryItem(WEEK, initial.items[0].id)
+      await restoreGroceryItems(WEEK, [removed!])
+      const restored = (await getGroceryList(WEEK))!
+      expect(restored.items[0].updatedAt! > restored.removedPurchases![removed!.key]).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a newer pantry decision when an older check-off is undone', async () => {
     await addManualGroceryItem(WEEK, 'milk')
     const item = (await getGroceryList(WEEK))!.items[0]
