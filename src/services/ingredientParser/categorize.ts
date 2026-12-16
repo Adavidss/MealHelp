@@ -321,7 +321,7 @@ const RULES: Array<{ category: GroceryCategory; keywords: string[] }> = [
   },
   {
     category: 'Frozen',
-    keywords: ['frozen', 'ice cream', 'puff pastry', 'phyllo'],
+    keywords: ['ice cream', 'puff pastry', 'phyllo'],
   },
   {
     category: 'Pantry',
@@ -385,6 +385,8 @@ const RULES: Array<{ category: GroceryCategory; keywords: string[] }> = [
 ]
 
 export function categorizeIngredient(name: string): GroceryCategory {
+  // The storage qualifier takes precedence over the food's usual aisle.
+  if (/\bfrozen\b/i.test(name)) return 'Frozen'
   const haystack = ` ${name.toLowerCase()} `
   for (const rule of [...PRIORITY_RULES, ...RULES]) {
     for (const keyword of rule.keywords) {

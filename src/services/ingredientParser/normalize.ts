@@ -49,6 +49,8 @@ const IRREGULAR_PLURALS: Record<string, string> = {
 /** Words that end in "s" but are already singular. */
 const ALWAYS_SINGULAR = new Set([
   'asparagus',
+  'broccoli',
+  'cilantro',
   'couscous',
   'hummus',
   'molasses',

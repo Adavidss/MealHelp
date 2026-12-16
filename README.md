@@ -923,3 +923,11 @@ or credited without being shipped.
 They are deliberately left out of the service worker's precache — nearly a
 megabyte of pictures for recipes many people delete does not belong in an
 install — and cached the first time they are seen instead.
+
+### Browser release checks
+
+Run `npm run test:browser` after installing the repository dependencies. Use Node 22 or newer and Chrome or Chromium. The script uses the standard Chrome location on macOS and looks for `chromium` elsewhere. Set `CHROME_BIN` to use another executable.
+
+The check builds the candidate and the earlier release, opens a fresh browser profile on a temporary loopback port, imports a synthetic recipe and meal plan, and applies the app’s update prompt on the same origin. It checks the saved recipe, builds a 50-item list, tries touch shopping, and checks persistence offline. `MEALHELP_TEST_BASELINE` overrides the earlier Git revision. Set `MEALHELP_TEST_ARTIFACTS` to a directory to save a phone-width screenshot and an importable synthetic demo backup.
+
+Run `npm run build` and `npm run preview` to try the production build locally. To load the demo data in the preview, use **Settings → Import backup → Merge with what's here** with the synthetic backup.

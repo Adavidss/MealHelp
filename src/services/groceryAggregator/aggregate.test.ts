@@ -77,6 +77,20 @@ describe('aggregateGroceries', () => {
     expect(find(items, 'apple juice').category).toBe('Beverages')
   })
 
+  it('keeps explicitly frozen ingredients together and preserves produce names', () => {
+    const items = aggregateGroceries({
+      entries: [{
+        recipe: makeRecipe({ ingredients: ingredientsFrom([
+          '2 broccoli', '2 cilantro', '2 bags frozen peas', '1 lb frozen shrimp',
+        ]) }),
+      }],
+    })
+    expect(find(items, 'broccoli').name).toBe('Broccoli')
+    expect(find(items, 'cilantro').name).toBe('Cilantro')
+    expect(find(items, 'frozen peas').category).toBe('Frozen')
+    expect(find(items, 'frozen shrimp').category).toBe('Frozen')
+  })
+
   it('adds compatible units', () => {
     const items = aggregateGroceries({
       entries: [

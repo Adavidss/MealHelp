@@ -10,6 +10,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:browser": "node scripts/browser/shopping.mjs",
     "preview": "vite preview",
     "icons": "node scripts/generate-icons.mjs"
   },
