@@ -125,6 +125,29 @@ describe('grocery line edits', () => {
     }])
   })
 
+  it('merges independent aisle and quantity edits when both phones started with an existing override', () => {
+    const initial = '2026-07-31T10:00:00.000Z'
+    const aisleEdit = {
+      id: 'list', updatedAt: LATE,
+      items: [{
+        key: 'milk', aisleOverride: 'Other', category: 'Other',
+        aisleUpdatedAt: LATE, quantityOverride: [{ amount: 1 }], quantityUpdatedAt: initial,
+        detailsUpdatedAt: LATE,
+      }],
+    }
+    const quantityEdit = {
+      id: 'list', updatedAt: EARLY,
+      items: [{
+        key: 'milk', aisleOverride: 'Dairy & Eggs', category: 'Dairy & Eggs',
+        aisleUpdatedAt: initial, quantityOverride: [{ amount: 2 }], quantityUpdatedAt: EARLY,
+        detailsUpdatedAt: EARLY,
+      }],
+    }
+    const merged = mergeGroceryRecords(aisleEdit, quantityEdit)
+    expect(merged?.items).toMatchObject([{ category: 'Other', quantityOverride: [{ amount: 2 }] }])
+    expect(mergeGroceryRecords(quantityEdit, aisleEdit)).toEqual(merged)
+  })
+
   it('keeps a deliberate quantity reset when the newer list was only checked off', () => {
     const reset = {
       id: 'list', updatedAt: EARLY,

@@ -23,7 +23,7 @@
   margin: var(--space-3) 0 var(--space-1);
   padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--line);
-  scroll-margin-top: 64px;
+  scroll-margin-top: calc(var(--shopping-toolbar-height, 64px) + var(--space-2));
 }
 
 .list {
@@ -58,7 +58,7 @@
   width: 22px;
   height: 22px;
   accent-color: var(--accent);
-  scroll-margin-block: 64px calc(var(--nav-height) + var(--space-3));
+  scroll-margin-block: calc(var(--shopping-toolbar-height, 64px) + var(--space-2)) calc(var(--nav-height) + var(--space-3));
 }
 
 .quantity,
@@ -148,7 +148,7 @@
 }
 
 .pantryTitle {
-  scroll-margin-top: 64px;
+  scroll-margin-top: calc(var(--shopping-toolbar-height, 64px) + var(--space-2));
   font-size: 1rem;
   margin-bottom: var(--space-1);
 }
@@ -190,9 +190,8 @@
 }
 
 @media print {
-  .listInputs,
+  .shoppingToolbar,
   .toolsToggle,
-  .shoppingBar,
   .itemDetails,
   .completed {
     display: none !important;
@@ -261,10 +260,15 @@
   background: color-mix(in srgb, var(--sage) 18%, transparent);
 }
 
-.shoppingBar {
+.shoppingToolbar {
   position: sticky;
   top: 0;
   z-index: 5;
+  background: var(--paper);
+  padding-top: var(--space-1);
+}
+
+.shoppingBar {
   display: flex;
   align-items: center;
   gap: var(--space-2);

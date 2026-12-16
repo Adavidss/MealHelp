@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { openChrome } from './chrome.mjs'
+import { openChrome, waitFor } from './chrome.mjs'
 import { fixture, recipe, week } from './shopping-fixture.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -94,9 +94,9 @@ async function reload() {
   await chrome.wait("!window.beforeShoppingTestReload && document.querySelector('main h1')?.textContent === 'Grocery list'")
 }
 
-async function importFixture() {
+async function importBackup(data) {
   const file = join(scratch, 'fixture.json')
-  await writeFile(file, JSON.stringify(fixture))
+  await writeFile(file, JSON.stringify(data))
   await chrome.wait("document.querySelector('main h1')?.textContent === 'Settings'")
   await chrome.send('DOM.enable')
   const { root: document } = await chrome.send('DOM.getDocument')
@@ -107,13 +107,13 @@ async function importFixture() {
   await chrome.send('DOM.setFileInputFiles', { nodeId, files: [file] })
   await chrome.click(button("Merge with what's here"))
   await chrome.wait("document.body.innerText.includes('Merged the backup')")
-  assert.deepEqual(await readTable('recipes'), [recipe])
 }
 
 async function upgradeFromBaseline(base) {
   const groceryRoute = `#/grocery?week=${week}`
   await chrome.send('Page.navigate', { url: `${base}#/settings` })
-  await importFixture()
+  await importBackup(fixture)
+  assert.deepEqual(await readTable('recipes'), [recipe])
   await chrome.evaluate(`location.hash = ${JSON.stringify(groceryRoute)}`)
   await chrome.wait("navigator.serviceWorker.getRegistration().then(reg => reg?.active?.state === 'activated')")
   // The first installation does not claim its original page.
@@ -124,10 +124,16 @@ async function upgradeFromBaseline(base) {
   }
   await chrome.wait('navigator.serviceWorker.controller')
 
-  await chrome.fill(selector('input[aria-label="Find or add a grocery item"]'), 'Tea bags')
-  await chrome.click(button('Add'))
+  const oldAdd = selector('input[aria-label="Find or add a grocery item"]')
+  const newAdd = selector('input[aria-label="Add a grocery item"]')
+  await chrome.wait(`(${oldAdd}) || (${newAdd})`)
+  const usesOldAdd = await chrome.evaluate(`Boolean(${oldAdd})`)
+  await chrome.fill(usesOldAdd ? oldAdd : newAdd, 'Tea bags')
+  await chrome.click(button(usesOldAdd ? 'Add' : 'Add item'))
   await chrome.click(row('Tea bags'))
-  await chrome.wait(`(${row('Tea bags')})?.querySelector('input').checked`)
+  await waitFor(async () => (await readTable('groceryLists'))[0]?.items.some(
+    (item) => item.name === 'Tea bags' && item.checked,
+  ), 'the saved check-off in the previous release')
   const savedBefore = await readTable('recipes')
 
   release = candidate
@@ -153,9 +159,6 @@ async function shop() {
   await chrome.wait(`!(${row('Yellow onion')})`)
   await chrome.click(button('Close search'))
 
-  await chrome.fill(selector('input[aria-label="Add a grocery item"]'), '2 apples, Honeycrisp')
-  await chrome.click(button('Add item'))
-  await chrome.wait(status('51 left'))
   await chrome.click(button('Details for Lemons'))
   await chrome.fill(selector('dialog[open] input'), '4')
   await chrome.wait(`(${button('Save')}) && !(${button('Save')}).disabled`)
@@ -169,6 +172,12 @@ async function shop() {
     select.dispatchEvent(new Event('change', { bubbles: true }))
   }`)
   await chrome.wait("document.activeElement?.textContent.trim() === 'Dairy & Eggs'")
+  const addInput = selector('input[aria-label="Add a grocery item"]')
+  await chrome.wait(`window.scrollY > 250 && (${addInput}).getBoundingClientRect().top < 70`)
+  await chrome.fill(selector('input[aria-label="Add a grocery item"]'), '2 apples, Honeycrisp')
+  await chrome.click(button('Add item'))
+  await chrome.wait(status('51 left'))
+  assert.ok(await chrome.evaluate('window.scrollY > 250'), 'Quick add keeps the current aisle in view')
   const point = await chrome.evaluate(`(() => {
     const label = (${row('Butter')})
     const rectangle = label.getBoundingClientRect()
@@ -197,6 +206,24 @@ async function shop() {
   process.stdout.write('50-item trip passed plan rebuild, find, quick add, quantity edit, aisle jump, touch check-off, and undo.\n')
 }
 
+const price = { key: 'milk', price: 3.49, unit: 'each', updatedAt: '2026-12-07T12:00:00.000Z' }
+
+async function mergeOlderBackup() {
+  await chrome.evaluate("location.hash = '#/settings'")
+  await importBackup({
+    ...fixture,
+    data: {
+      recipes: [{ ...recipe, notes: 'Old backup note', updatedAt: '2026-12-01T12:00:00.000Z' }],
+      priceBook: [price],
+    },
+  })
+  assert.deepEqual(await readTable('recipes'), [recipe])
+  assert.deepEqual(await readTable('priceBook'), [price])
+  await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
+  await chrome.wait(status('51 left'))
+  process.stdout.write('Merging an older backup restored the custom price and kept the current recipe.\n')
+}
+
 async function checkOffline() {
   await chrome.send('Network.enable')
   await chrome.send('Network.emulateNetworkConditions', {
@@ -213,6 +240,18 @@ async function checkOffline() {
   await chrome.click(button('Done (2)'))
   await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
   assert.deepEqual(await readTable('recipes'), [recipe])
+  await chrome.evaluate("location.hash = '#/settings'")
+  const downloads = join(scratch, 'downloads')
+  await mkdir(downloads)
+  await chrome.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
+  await chrome.click(button('Export backup'))
+  const backup = await waitFor(async () => {
+    const name = (await readdir(downloads)).find((file) => file.endsWith('.json'))
+    return name && JSON.parse(await readFile(join(downloads, name), 'utf8'))
+  }, 'the exported offline backup')
+  assert.deepEqual(backup.data.recipes, [recipe])
+  assert.deepEqual(backup.data.priceBook, [price])
+  assert.ok(backup.data.groceryLists[0].items.some((item) => item.name === 'Lemons' && item.checked))
   process.stdout.write('Offline reload and check-off passed. The saved recipe still matches the original.\n')
 }
 
@@ -228,6 +267,7 @@ try {
   await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
   await upgradeFromBaseline(base)
   await shop()
+  await mergeOlderBackup()
   await checkOffline()
   assert.deepEqual(chrome.exceptions, [])
 } catch (error) {

@@ -33,7 +33,9 @@ export interface GroceryItem {
 
   category: GroceryCategory
   aisleOverride?: GroceryCategory
-  /** Quantity and aisle edits are independent of check-off status. */
+  aisleUpdatedAt?: string
+  quantityUpdatedAt?: string
+  /** Shared detail timestamp retained for clients that predate field-level edits. */
   detailsUpdatedAt?: string
 
   checked: boolean

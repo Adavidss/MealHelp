@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { BACKUP_FORMAT, BACKUP_VERSION, validateBackup } from './backup'
+import { afterEach, describe, expect, it } from 'vitest'
+import { BACKUP_FORMAT, BACKUP_VERSION, createBackup, restoreBackup, validateBackup } from './backup'
+import { db } from '@/db/database'
 
 function backup(overrides: Record<string, unknown> = {}) {
   return {
@@ -44,5 +45,33 @@ describe('validateBackup', () => {
     const result = validateBackup(backup({ data: { recipes: [] } }))
     expect(result.ok).toBe(true)
     expect(result.summary?.counts.collections).toBeUndefined()
+  })
+})
+
+describe('backup merge', () => {
+  afterEach(async () => {
+    await db.recipes.clear()
+    await db.priceBook.clear()
+  })
+
+  it('rejects rows with missing primary keys before restoring', () => {
+    expect(validateBackup(backup({ data: { recipes: [{}] } })).ok).toBe(false)
+    expect(validateBackup(backup({ data: { priceBook: [{ id: 'milk' }] } })).ok).toBe(false)
+  })
+
+  it('preserves a newer saved recipe and round-trips key-based grocery prices', async () => {
+    const current = { id: 'rec_1', title: 'My latest chili', updatedAt: '2026-12-15T12:00:00.000Z' }
+    await db.table('recipes').put(current)
+    const price = { key: 'milk', unit: 'each', price: 3.49, updatedAt: '2026-12-07T12:00:00.000Z' }
+    const older = validateBackup(backup({ data: {
+      recipes: [{ id: current.id, title: 'Old chili', updatedAt: '2026-12-07T12:00:00.000Z' }],
+      priceBook: [price],
+    } }))
+    expect(await restoreBackup(older.backup!, 'merge')).toMatchObject({ added: 1, updated: 0 })
+
+    const exported = await createBackup()
+    expect(exported.data.recipes).toEqual([current])
+    expect(exported.data.priceBook).toEqual([price])
+    expect(await restoreBackup(exported, 'merge')).toMatchObject({ added: 0, updated: 0 })
   })
 })

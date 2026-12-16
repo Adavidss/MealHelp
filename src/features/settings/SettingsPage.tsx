@@ -43,6 +43,8 @@ export function SettingsPage() {
   }, [])
 
   const [pendingRestore, setPendingRestore] = useState<ValidationResult>()
+  const [restoring, setRestoring] = useState(false)
+  const [restoreError, setRestoreError] = useState('')
   const [confirmWipe, setConfirmWipe] = useState(false)
 
   const toggleEquipment = (item: string) => {
@@ -60,20 +62,29 @@ export function SettingsPage() {
       toast(result.errors[0], { tone: 'error' })
       return
     }
+    setRestoreError('')
     setPendingRestore(result)
   }
 
   const runRestore = async (mode: RestoreMode) => {
-    if (!pendingRestore?.backup) return
-    const result = await restoreBackup(pendingRestore.backup, mode)
-    setPendingRestore(undefined)
-    await reload()
-    toast(
-      mode === 'replace'
-        ? `Replaced everything with the backup (${result.added} records).`
-        : `Merged the backup: ${result.added} added, ${result.updated} updated.`,
-      { tone: 'success' },
-    )
+    if (!pendingRestore?.backup || restoring) return
+    setRestoring(true)
+    setRestoreError('')
+    try {
+      const result = await restoreBackup(pendingRestore.backup, mode)
+      setPendingRestore(undefined)
+      await reload()
+      toast(
+        mode === 'replace'
+          ? `Replaced everything with the backup (${result.added} records).`
+          : `Merged the backup: ${result.added} added, ${result.updated} updated.`,
+        { tone: 'success' },
+      )
+    } catch {
+      setRestoreError('Could not import this backup. Try again.')
+    } finally {
+      setRestoring(false)
+    }
   }
 
   return (
@@ -483,22 +494,25 @@ export function SettingsPage() {
           ))}
         </ul>
 
+        {restoreError ? <p role="alert">{restoreError}</p> : null}
         <div className={styles.restoreChoice}>
           <button
             type="button"
             className="btn btn-primary btn-block"
+            disabled={restoring}
             onClick={() => void runRestore('merge')}
           >
             Merge with what's here
           </button>
           <p className="field-hint">
-            Keeps everything you already have and adds what's missing.
+            Adds missing records and keeps the latest version of each record.
           </p>
 
           <button
             type="button"
             className="btn btn-danger btn-block"
             style={{ marginTop: 'var(--space-3)' }}
+            disabled={restoring}
             onClick={() => void runRestore('replace')}
           >
             Replace everything

@@ -418,17 +418,24 @@ export async function setGroceryItemDetails(
   patch: GroceryItemDetailsPatch,
 ): Promise<void> {
   await mutate(weekStart, (items) =>
-    sortGroceryItems(items.map((item) =>
-      item.id === itemId
-        ? {
-            ...item,
-            category: patch.category ?? item.category,
-            aisleOverride: patch.category ?? item.aisleOverride,
-            quantityOverride: patch.quantityOverride === undefined ? item.quantityOverride : patch.quantityOverride,
-            detailsUpdatedAt: nowISO(),
-          }
-        : item,
-    )),
+    sortGroceryItems(items.map((item) => {
+      if (item.id !== itemId) return item
+      const stamp = nowISO()
+      const changedAmount = patch.quantityOverride !== undefined
+      return {
+        ...item,
+        category: patch.category ?? item.category,
+        aisleOverride: patch.category ?? item.aisleOverride,
+        aisleUpdatedAt: patch.category
+          ? stamp
+          : item.aisleUpdatedAt ?? item.detailsUpdatedAt ?? item.updatedAt ?? '',
+        quantityOverride: changedAmount ? patch.quantityOverride : item.quantityOverride,
+        quantityUpdatedAt: changedAmount
+          ? stamp
+          : item.quantityUpdatedAt ?? item.detailsUpdatedAt ?? '',
+        detailsUpdatedAt: stamp,
+      }
+    })),
   )
 }
 

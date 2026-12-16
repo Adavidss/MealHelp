@@ -52,7 +52,7 @@ split a day into rows when you have turned them on.
 
 The grocery list shows how many items are left. Jump to an aisle, tap a row
 to check it off, or open the item’s details to see which recipes call for it
-and adjust its quantity or aisle. Those edits apply to the shopping list.
+and adjust its quantity or aisle. Add and search stay available as you scroll. Those edits apply to the shopping list.
 Use **Undo** to reverse the latest check-off or removal.
 
 ---
@@ -538,11 +538,11 @@ space is in use, and when you last exported a backup. Which brings us to:
 
 ## Backup and restore
 
-**Settings → Export backup** writes a JSON file containing every table.
+**Settings → Export backup** writes a JSON file with your recipes, lists, settings, and other saved data, including custom grocery prices.
 
 **Import backup** validates the file before touching anything, then offers:
 
-- **Merge** — keep what is here, add what is missing, overwrite matching ids.
+- **Merge** — add missing records and keep newer edits when a record already exists.
 - **Replace** — empty everything first. Confirmed explicitly, because it is the
   one action that can lose data you did not choose to delete.
 

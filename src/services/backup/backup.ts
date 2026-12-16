@@ -15,14 +15,15 @@ export interface BackupFile {
   format: typeof BACKUP_FORMAT
   version: number
   exportedAt: string
-  data: Record<TableName, unknown[]>
+  data: Partial<Record<TableName, unknown[]>>
 }
 
 export async function createBackup(): Promise<BackupFile> {
-  const data = {} as Record<TableName, unknown[]>
-  for (const table of ALL_TABLE_NAMES) {
-    data[table] = await db.table(table).toArray()
-  }
+  const tables = ALL_TABLE_NAMES.map((name) => db.table(name))
+  const data = await db.transaction('r', tables, async () => {
+    const rows = await Promise.all(tables.map((table) => table.toArray()))
+    return Object.fromEntries(ALL_TABLE_NAMES.map((name, index) => [name, rows[index]]))
+  })
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -53,6 +54,19 @@ export async function downloadBackup(): Promise<void> {
   recordBackup()
 }
 
+interface BackupRow {
+  id?: string
+  key?: string
+  updatedAt?: string
+}
+
+function primaryKey(table: TableName, row: unknown): string | undefined {
+  if (!row || typeof row !== 'object') return undefined
+  const data = row as BackupRow
+  const key = table === 'priceBook' ? data.key : data.id
+  return typeof key === 'string' && key.trim() ? key : undefined
+}
+
 export interface BackupSummary {
   exportedAt?: string
   counts: Partial<Record<TableName, number>>
@@ -79,14 +93,14 @@ export function validateBackup(raw: unknown): ValidationResult {
   if (candidate.format !== BACKUP_FORMAT) {
     errors.push("That file isn't a MealHelp backup.")
   }
-  if (typeof candidate.version !== 'number') {
+  if (!Number.isInteger(candidate.version) || (candidate.version ?? 0) < 1) {
     errors.push('The backup is missing its version number.')
-  } else if (candidate.version > BACKUP_VERSION) {
+  } else if ((candidate.version ?? 0) > BACKUP_VERSION) {
     errors.push(
       'That backup was made by a newer version of MealHelp. Update the app and try again.',
     )
   }
-  if (!candidate.data || typeof candidate.data !== 'object') {
+  if (!candidate.data || typeof candidate.data !== 'object' || Array.isArray(candidate.data)) {
     errors.push('The backup has no data in it.')
   }
 
@@ -99,7 +113,7 @@ export function validateBackup(raw: unknown): ValidationResult {
   for (const table of ALL_TABLE_NAMES) {
     const rows = data[table]
     if (rows == null) continue
-    if (!Array.isArray(rows)) {
+    if (!Array.isArray(rows) || rows.some((row) => !primaryKey(table, row))) {
       errors.push(`The "${table}" section of the backup is damaged.`)
       continue
     }
@@ -128,8 +142,8 @@ export interface RestoreResult {
 /**
  * Restores a validated backup.
  *
- * `merge` keeps whatever is already here and overwrites only rows with the same
- * id. `replace` empties every table first, which is why the caller has to
+ * `merge` adds missing records and keeps a current record if its timestamp
+ * is newer than the imported one. `replace` empties every table first, which is why the caller has to
  * confirm it explicitly — it is the one operation in MealHelp that can lose
  * data the user did not choose to delete.
  */
@@ -143,7 +157,7 @@ export async function restoreBackup(
   await db.transaction('rw', ALL_TABLE_NAMES.map((name) => db.table(name)), async () => {
     for (const name of ALL_TABLE_NAMES) {
       const table = db.table(name)
-      const rows = (backup.data[name] ?? []) as Array<{ id?: string }>
+      const rows = (backup.data[name] ?? []) as BackupRow[]
 
       if (mode === 'replace') {
         await table.clear()
@@ -153,8 +167,14 @@ export async function restoreBackup(
       }
 
       for (const row of rows) {
-        if (!row?.id) continue
-        const existing = await table.get(row.id)
+        const key = primaryKey(name, row)
+        if (!key) throw new Error(`Invalid record in ${name}`)
+        const existing: BackupRow | undefined = await table.get(key)
+        const currentStamp = Date.parse(existing?.updatedAt ?? '')
+        const incomingStamp = Date.parse(row.updatedAt ?? '')
+        if (Number.isFinite(currentStamp) && (!Number.isFinite(incomingStamp) || currentStamp >= incomingStamp)) {
+          continue
+        }
         await table.put(row)
         if (existing) updated++
         else added++

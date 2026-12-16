@@ -55,6 +55,8 @@ export function GroceryPage() {
   const [toolsOpen, setToolsOpen] = useState(false)
   const [undo, setUndo] = useState<{ week: string; message: string; run: () => Promise<void> }>()
   const aisleId = useId()
+  const pageRef = useRef<HTMLDivElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
   const addInput = useRef<HTMLInputElement>(null)
   const undoButton = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef<{ trigger: HTMLInputElement; nextId?: string }>(null)
@@ -116,6 +118,20 @@ export function GroceryPage() {
     const target = sibling ?? undoButton.current ?? addInput.current
     target?.focus()
   }, [list, undo])
+
+  useLayoutEffect(() => {
+    const page = pageRef.current
+    const toolbar = toolbarRef.current
+    if (!page || !toolbar) return
+
+    const measure = () => {
+      page.style.setProperty('--shopping-toolbar-height', `${toolbar.offsetHeight}px`)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(toolbar)
+    return () => observer.disconnect()
+  }, [tab])
 
   const openMealIdea = async () => {
     setToolsOpen(false)
@@ -240,7 +256,7 @@ export function GroceryPage() {
   }
 
   return (
-    <div className="page">
+    <div className="page" ref={pageRef}>
       <header className="page-header">
         <div>
           <h1 className="page-title">Grocery list</h1>
@@ -257,65 +273,105 @@ export function GroceryPage() {
         </button>
       </header>
 
-      <div className={styles.listInputs}>
-        <form
-          className={styles.addRow}
-          onSubmit={(event) => {
-            event.preventDefault()
-            void addItem()
-          }}
-        >
-          <input
-            ref={addInput}
-            className="input"
-            aria-label="Add a grocery item"
-            placeholder="Add an item"
-            enterKeyHint="done"
-            autoComplete="off"
-            value={newItem}
-            onChange={(event) => setNewItem(event.target.value)}
-          />
-          <button
-            type="submit"
-            className="btn btn-primary btn-icon"
-            aria-label="Add item"
-            disabled={!newItem.trim() || adding}
-            onPointerDown={(event) => {
-              if (document.activeElement === addInput.current) event.preventDefault()
+      <div className={styles.shoppingToolbar} ref={toolbarRef}>
+        <div className={styles.listInputs}>
+          <form
+            className={styles.addRow}
+            onSubmit={(event) => {
+              event.preventDefault()
+              void addItem()
             }}
           >
-            <Plus size={20} aria-hidden="true" />
-          </button>
-          {total ? (
+            <input
+              ref={addInput}
+              className="input"
+              aria-label="Add a grocery item"
+              placeholder="Add an item"
+              enterKeyHint="done"
+              autoComplete="off"
+              value={newItem}
+              onChange={(event) => setNewItem(event.target.value)}
+            />
             <button
-              ref={searchToggle}
-              type="button"
-              className="btn btn-secondary btn-icon"
-              aria-label={searchOpen ? 'Close search' : 'Find on list'}
-              aria-expanded={searchOpen}
-              onClick={() => {
-                setSearchOpen(!searchOpen)
-                setQuery('')
+              type="submit"
+              className="btn btn-primary btn-icon"
+              aria-label="Add item"
+              disabled={!newItem.trim() || adding}
+              onPointerDown={(event) => {
+                if (document.activeElement === addInput.current) event.preventDefault()
               }}
             >
-              {searchOpen ? <X size={19} aria-hidden="true" /> : <Search size={19} aria-hidden="true" />}
+              <Plus size={20} aria-hidden="true" />
             </button>
+            {total ? (
+              <button
+                ref={searchToggle}
+                type="button"
+                className="btn btn-secondary btn-icon"
+                aria-label={searchOpen ? 'Close search' : 'Find on list'}
+                aria-expanded={searchOpen}
+                onClick={() => {
+                  setSearchOpen(!searchOpen)
+                  setQuery('')
+                }}
+              >
+                {searchOpen ? <X size={19} aria-hidden="true" /> : <Search size={19} aria-hidden="true" />}
+              </button>
+            ) : null}
+          </form>
+          {total && searchOpen ? (
+            <div onKeyDown={(event) => {
+              if (event.key !== 'Escape') return
+              setSearchOpen(false)
+              setQuery('')
+              searchToggle.current?.focus()
+            }}>
+              <SearchField
+                value={query}
+                onChange={setQuery}
+                placeholder="Find on list"
+                label="Find on list"
+                autoFocus
+              />
+            </div>
           ) : null}
-        </form>
-        {total && searchOpen ? (
-          <div onKeyDown={(event) => {
-            if (event.key !== 'Escape') return
-            setSearchOpen(false)
-            setQuery('')
-            searchToggle.current?.focus()
-          }}>
-            <SearchField
-              value={query}
-              onChange={setQuery}
-              placeholder="Find on list"
-              label="Find on list"
-              autoFocus
-            />
+        </div>
+        <span className="sr-only" role="status">{undo?.week === weekStart ? undo.message : ''}</span>
+        {total || undo?.week === weekStart ? (
+          <div className={styles.shoppingBar}>
+            {total ? (
+              <div className={styles.progress}>
+                <strong>{remaining ? `${remaining} left` : 'List complete!'}</strong>
+                <progress max={total} value={total - remaining} aria-label="Items completed" />
+              </div>
+            ) : null}
+            {grouped.length + Number(Boolean(pantryChecks.length)) > 1 ? (
+              <div className={styles.aislePicker}>
+                <select
+                  className="input"
+                  aria-label="Jump to aisle"
+                  value=""
+                  onChange={(event) => jumpTo(event.target.value)}
+                >
+                  <option value="" disabled>Aisles</option>
+                  {grouped.map(([category], index) => (
+                    <option key={category} value={`${aisleId}-${index}`}>{category}</option>
+                  ))}
+                  {pantryChecks.length ? <option value={`${aisleId}-pantry`}>Check pantry</option> : null}
+                </select>
+                <ChevronDown size={16} aria-hidden="true" />
+              </div>
+            ) : null}
+            {undo?.week === weekStart ? (
+              <button
+                ref={undoButton}
+                type="button"
+                className={`btn btn-ghost ${styles.undoButton}`}
+                onClick={() => void undoAction()}
+              >
+                <Undo2 size={16} aria-hidden="true" /> Undo
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -324,45 +380,6 @@ export function GroceryPage() {
         <p className="text-sm muted">
           No items match “{query.trim()}”.
         </p>
-      ) : null}
-
-      <span className="sr-only" role="status">{undo?.week === weekStart ? undo.message : ''}</span>
-      {total || undo?.week === weekStart ? (
-        <div className={styles.shoppingBar}>
-          {total ? (
-            <div className={styles.progress}>
-              <strong>{remaining ? `${remaining} left` : 'List complete!'}</strong>
-              <progress max={total} value={total - remaining} aria-label="Items completed" />
-            </div>
-          ) : null}
-          {grouped.length + Number(Boolean(pantryChecks.length)) > 1 ? (
-            <div className={styles.aislePicker}>
-              <select
-                className="input"
-                aria-label="Jump to aisle"
-                value=""
-                onChange={(event) => jumpTo(event.target.value)}
-              >
-                <option value="" disabled>Aisles</option>
-                {grouped.map(([category], index) => (
-                  <option key={category} value={`${aisleId}-${index}`}>{category}</option>
-                ))}
-                {pantryChecks.length ? <option value={`${aisleId}-pantry`}>Check pantry</option> : null}
-              </select>
-              <ChevronDown size={16} aria-hidden="true" />
-            </div>
-          ) : null}
-          {undo?.week === weekStart ? (
-            <button
-              ref={undoButton}
-              type="button"
-              className={`btn btn-ghost ${styles.undoButton}`}
-              onClick={() => void undoAction()}
-            >
-              <Undo2 size={16} aria-hidden="true" /> Undo
-            </button>
-          ) : null}
-        </div>
       ) : null}
 
       {observedList === null || list?.items.length === 0 ? (

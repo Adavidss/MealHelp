@@ -66,6 +66,8 @@ interface GroceryItemish {
   note?: string
   aisleOverride?: string
   quantityOverride?: GroceryQuantity[] | null
+  aisleUpdatedAt?: string
+  quantityUpdatedAt?: string
   detailsUpdatedAt?: string
   category?: string
   updatedAt?: string
@@ -85,8 +87,12 @@ function itemStamp(item: GroceryItemish): string {
   return (item.updatedAt as string) ?? ''
 }
 
-function groceryDetailsStamp(item: GroceryItemish): string {
-  return item.detailsUpdatedAt ?? (item.aisleOverride ? itemStamp(item) : '')
+function aisleStamp(item: GroceryItemish): string {
+  return item.aisleOverride ? item.aisleUpdatedAt ?? item.detailsUpdatedAt ?? itemStamp(item) : ''
+}
+
+function quantityStamp(item: GroceryItemish): string {
+  return item.quantityOverride === undefined ? '' : item.quantityUpdatedAt ?? item.detailsUpdatedAt ?? ''
 }
 
 /**
@@ -127,8 +133,9 @@ export function mergeGroceryRecords(
     const match = item.key ? theirs.get(item.key) : undefined
     if (!match) return item
     const newerStatus = itemStamp(match) > itemStamp(item)
-    const newerDetails = groceryDetailsStamp(match) > groceryDetailsStamp(item)
-    if (!newerStatus && !newerDetails) return item
+    const newerAisle = aisleStamp(match) > aisleStamp(item)
+    const newerQuantity = quantityStamp(match) > quantityStamp(item)
+    if (!newerStatus && !newerAisle && !newerQuantity) return item
     changed = true
     return {
       ...item,
@@ -138,11 +145,13 @@ export function mergeGroceryRecords(
         note: match.note,
         updatedAt: match.updatedAt,
       } : {}),
-      ...(newerDetails ? {
-        aisleOverride: match.aisleOverride ?? item.aisleOverride,
-        category: match.aisleOverride ?? item.category,
-        quantityOverride: match.quantityOverride === undefined ? item.quantityOverride : match.quantityOverride,
-        detailsUpdatedAt: match.detailsUpdatedAt,
+      ...(newerAisle || newerQuantity ? {
+        aisleOverride: newerAisle ? match.aisleOverride : item.aisleOverride,
+        category: newerAisle ? match.aisleOverride : item.category,
+        aisleUpdatedAt: aisleStamp(newerAisle ? match : item),
+        quantityOverride: newerQuantity ? match.quantityOverride : item.quantityOverride,
+        quantityUpdatedAt: quantityStamp(newerQuantity ? match : item),
+        detailsUpdatedAt: [item.detailsUpdatedAt ?? '', match.detailsUpdatedAt ?? ''].sort()[1],
       } : {}),
     }
   })

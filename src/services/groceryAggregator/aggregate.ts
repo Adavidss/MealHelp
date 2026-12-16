@@ -224,6 +224,8 @@ export function mergeGroceryLists(
       category: old.aisleOverride ?? item.category,
       aisleOverride: old.aisleOverride,
       quantityOverride: old.quantityOverride,
+      aisleUpdatedAt: old.aisleUpdatedAt,
+      quantityUpdatedAt: old.quantityUpdatedAt,
       detailsUpdatedAt: old.detailsUpdatedAt,
       // The tick is the old one, so its stamp is too: rebuilding the week must
       // not make this device look like it ticked everything just now, or a

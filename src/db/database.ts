@@ -77,7 +77,7 @@ export class MealHelpDatabase extends Dexie {
 
 export const db = new MealHelpDatabase()
 
-/** Every table, for backup and for the "delete everything" path. */
+/** User data carried by a backup. Household sync has separate deletion metadata. */
 export const ALL_TABLE_NAMES = [
   'recipes',
   'mealPlans',
@@ -89,6 +89,7 @@ export const ALL_TABLE_NAMES = [
   'settings',
   'feedback',
   'nutritionLog',
+  'priceBook',
 ] as const
 
 export type TableName = (typeof ALL_TABLE_NAMES)[number]
