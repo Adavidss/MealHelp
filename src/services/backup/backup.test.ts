@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { BACKUP_FORMAT, BACKUP_VERSION, createBackup, restoreBackup, validateBackup } from './backup'
 import { db } from '@/db/database'
+import { addManualGroceryItem, getGroceryList } from '@/db/grocery'
 
 function backup(overrides: Record<string, unknown> = {}) {
   return {
@@ -52,11 +53,30 @@ describe('backup merge', () => {
   afterEach(async () => {
     await db.recipes.clear()
     await db.priceBook.clear()
+    await db.groceryLists.clear()
   })
 
   it('rejects rows with missing primary keys before restoring', () => {
     expect(validateBackup(backup({ data: { recipes: [{}] } })).ok).toBe(false)
     expect(validateBackup(backup({ data: { priceBook: [{ id: 'milk' }] } })).ok).toBe(false)
+  })
+
+  it('merges independently created lists for one week into the current list id', async () => {
+    const week = '2026-12-07'
+    await addManualGroceryItem(week, 'milk')
+    const current = (await getGroceryList(week))!
+    const incoming = {
+      ...current, id: 'older-phone-list', updatedAt: '2026-12-07T12:00:00.000Z',
+      items: [{
+        ...current.items[0], id: 'old-eggs', key: 'egg', name: 'Eggs', purchaseAddedAt: undefined,
+      }],
+    }
+    const file = validateBackup(backup({ data: { groceryLists: [incoming] } })).backup!
+    await restoreBackup(file, 'merge')
+    expect(await db.groceryLists.count()).toBe(1)
+    const merged = (await getGroceryList(week))!
+    expect(merged.id).toBe(current.id)
+    expect(merged.items.map((item) => item.name).sort()).toEqual(['Eggs', 'Milk'])
   })
 
   it('preserves a newer saved recipe and round-trips key-based grocery prices', async () => {

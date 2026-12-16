@@ -182,18 +182,38 @@ async function applyLocally(
 }
 
 /**
+ * A sync request can be in flight while someone shops. Reconcile its result
+ * against the current database inside the same transaction as the writes.
+ */
+async function reconcileLocally(snapshot: SyncSnapshot): Promise<{ written: number; deleted: number }> {
+  const tables = [...SYNCED_TABLES.map((table) => db.table(table)), db.deletions]
+  return db.transaction('rw', tables, async () => {
+    const result = mergeSnapshots({
+      local: await readLocalTables(),
+      localTombstones: await listTombstones(),
+      remote: snapshot,
+    })
+    return applyLocally(result.writes, result.deletions, result.tombstones)
+  })
+}
+
+/**
  * A cheap way to ask "has anything actually changed?".
  *
- * Every record carries `updatedAt`, so the set of ids and their timestamps is
- * enough to tell two snapshots apart. Sorting makes it independent of the
- * order the tables came back in. Worth the few lines: without it two phones
+ * Record timestamps identify normal edits. Grocery merges can combine
+ * several edits without changing the list timestamp, so compare those
+ * records' data too. Sorting ignores the order the tables came back in. Worth the few lines: without it two phones
  * left open would rewrite the household on every glance.
  */
 function fingerprint(snapshot: SyncSnapshot): string {
   const parts: string[] = []
   for (const table of SYNCED_TABLES) {
     const rows = (snapshot.tables[table] ?? [])
-      .map((row) => `${(row as Record_).id ?? (row as Record_).key}@${(row as Record_).updatedAt ?? ''}`)
+      .map((row) => table === 'groceryLists'
+        ? JSON.stringify(row, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+          ? Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right)))
+          : value)
+        : `${(row as Record_).id ?? (row as Record_).key}@${(row as Record_).updatedAt ?? ''}`)
       .sort()
     parts.push(`${table}:${rows.join(',')}`)
   }
@@ -277,7 +297,7 @@ export async function syncNow(): Promise<SyncOutcome> {
 
       // Nothing to say: this phone agrees with what is already up there.
       if (remote && fingerprint(outgoing) === fingerprint(remote)) {
-        const applied = await applyLocally(result.writes, result.deletions, result.tombstones)
+        const applied = await reconcileLocally(remote)
         saveHousehold({ ...link, lastSyncedAt: at, consecutiveFailures: 0 })
         return { status: 'ok', written: applied.written, deleted: applied.deleted, at }
       }
@@ -285,12 +305,13 @@ export async function syncNow(): Promise<SyncOutcome> {
       const sealed = await sealSnapshot(link.code, outgoing)
       const { conflict } = await push(link, id, sealed, stored?.writtenAt)
 
-      if (conflict && attempt < 1) {
+      if (conflict) {
+        if (attempt >= 1) throw new Error('The household list changed again. Try syncing shortly.')
         attempt += 1
         continue
       }
 
-      const applied = await applyLocally(result.writes, result.deletions, result.tombstones)
+      const applied = await reconcileLocally(outgoing)
       saveHousehold({ ...link, lastSyncedAt: at, consecutiveFailures: 0 })
       return { status: 'ok', written: applied.written, deleted: applied.deleted, at }
     }

@@ -215,12 +215,22 @@ async function mergeOlderBackup() {
     data: {
       recipes: [{ ...recipe, notes: 'Old backup note', updatedAt: '2026-12-01T12:00:00.000Z' }],
       priceBook: [price],
+      groceryLists: [{
+        id: 'older-phone-list', weekStart: week, updatedAt: '2026-12-07T12:00:00.000Z',
+        createdAt: '2026-12-07T12:00:00.000Z',
+        items: [{
+          id: 'old-bread', key: 'crispbread', name: 'Crispbread',
+          checked: false, manual: true, category: 'Bakery', quantities: [], sources: [],
+        }],
+      }],
     },
   })
   assert.deepEqual(await readTable('recipes'), [recipe])
   assert.deepEqual(await readTable('priceBook'), [price])
   await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
-  await chrome.wait(status('51 left'))
+  await chrome.wait(status('52 left'))
+  assert.equal((await readTable('groceryLists')).length, 1)
+  await chrome.wait(row('Crispbread'))
   process.stdout.write('Merging an older backup restored the custom price and kept the current recipe.\n')
 }
 
@@ -231,12 +241,12 @@ async function checkOffline() {
   })
   await chrome.wait('navigator.onLine === false')
   await reload()
-  await chrome.wait(status('51 left'))
+  await chrome.wait(status('52 left'))
   await chrome.wait(`(${row('Lemons')})?.textContent.includes('4')`)
   await chrome.click(row('Lemons'))
-  await chrome.wait(status('50 left'))
+  await chrome.wait(status('51 left'))
   await reload()
-  await chrome.wait(status('50 left'))
+  await chrome.wait(status('51 left'))
   await chrome.click(button('Done (2)'))
   await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
   assert.deepEqual(await readTable('recipes'), [recipe])

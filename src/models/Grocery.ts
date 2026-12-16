@@ -42,6 +42,8 @@ export interface GroceryItem {
 
   /** Added by hand rather than derived from a recipe. */
   manual?: boolean
+  /** When this hand-added purchase joined the list. */
+  purchaseAddedAt?: string
   /** The hand-added purchase behind a line that also appears in the plan. */
   manualPurchase?: Pick<GroceryItem, 'name' | 'quantities' | 'category' | 'sources'>
 
@@ -93,6 +95,8 @@ export interface GroceryList {
   planId?: string
   weekStart: string
   items: GroceryItem[]
+  /** Latest explicit removal by ingredient key, used to reconcile offline purchases. */
+  removedPurchases?: Record<string, string>
   /** Recipes added to this week's shopping by hand, beyond the plan. */
   extras?: GroceryExtra[]
   /** Custom store order; falls back to the default category order. */

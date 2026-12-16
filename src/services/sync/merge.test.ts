@@ -268,6 +268,32 @@ describe('two people shopping from one list', () => {
     expect(merge(hers, his)).toEqual(['bread'])
   })
 
+  it('converges two independently created lists for the same week', () => {
+    const hers = { ...list(LATE, { milk: LATE }), id: 'second-list' }
+    const his = { ...list(EARLY, { eggs: EARLY }), id: 'first-list' }
+    const result = mergeSnapshots({
+      local: { groceryLists: [hers] },
+      localTombstones: [],
+      remote: snapshot({ groceryLists: [his] }),
+    })
+    expect(result.tables.groceryLists).toHaveLength(1)
+    expect(result.tables.groceryLists[0].id).toBe('first-list')
+    expect(result.deletions.groceryLists).toEqual(['second-list'])
+    expect(merge(hers, his)).toEqual(['eggs', 'milk'])
+  })
+
+  it('keeps an intentional removal when an offline copy still has the old purchase', () => {
+    const purchase = { ...list(EARLY, {}).items[0], manual: true, purchaseAddedAt: EARLY }
+    const ours = { ...list(LATE, {}), items: [], removedPurchases: { milk: LATE } }
+    const theirs = { ...list(EARLY, {}), items: [purchase] }
+    expect(mergeGroceryRecords(ours, theirs)?.items).toEqual([])
+    const later = '2026-08-03T10:00:00.000Z'
+    const staleRebuild = { ...theirs, updatedAt: later }
+    expect(mergeGroceryRecords(ours, staleRebuild)?.items).toEqual([])
+    const readded = { ...theirs, updatedAt: later, items: [{ ...purchase, purchaseAddedAt: later }] }
+    expect(mergeGroceryRecords(ours, readded)?.items).toHaveLength(1)
+  })
+
   /** Which lines exist is still settled by the newer list, so a rebuild works. */
   it('takes the newer lists own set of lines', () => {
     const hers = list('2026-08-24T10:00:05Z', {})

@@ -1,5 +1,7 @@
 import { ALL_TABLE_NAMES, db, type TableName } from '@/db/database'
 import { nowISO } from '@/utils/id'
+import type { GroceryList } from '@/models'
+import { mergeGroceryRecords, type Record_ } from '@/services/sync/merge'
 import { recordBackup } from '@/services/storage/backupRecord'
 
 /**
@@ -169,6 +171,21 @@ export async function restoreBackup(
       for (const row of rows) {
         const key = primaryKey(name, row)
         if (!key) throw new Error(`Invalid record in ${name}`)
+        if (name === 'groceryLists') {
+          const incoming = row as GroceryList
+          const existing = typeof incoming.weekStart === 'string'
+            ? await db.groceryLists.where('weekStart').equals(incoming.weekStart).first()
+            : undefined
+          if (existing) {
+            const current = existing as unknown as Record_
+            const merged = mergeGroceryRecords(current, incoming as unknown as Record_, true)
+            if (merged && merged !== current) {
+              await table.put({ ...merged, id: existing.id, planId: existing.planId ?? incoming.planId })
+              updated++
+            }
+            continue
+          }
+        }
         const existing: BackupRow | undefined = await table.get(key)
         const currentStamp = Date.parse(existing?.updatedAt ?? '')
         const incomingStamp = Date.parse(row.updatedAt ?? '')

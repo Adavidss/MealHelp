@@ -542,7 +542,7 @@ space is in use, and when you last exported a backup. Which brings us to:
 
 **Import backup** validates the file before touching anything, then offers:
 
-- **Merge** — add missing records and keep newer edits when a record already exists.
+- **Merge** — add missing records and keep newer edits when a record already exists. Grocery lists for the same week are combined into one list.
 - **Replace** — empty everything first. Confirmed explicitly, because it is the
   one action that can lose data you did not choose to delete.
 

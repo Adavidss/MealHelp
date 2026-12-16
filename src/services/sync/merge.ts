@@ -1,5 +1,6 @@
-import type { GroceryQuantity, SyncSnapshot, Tombstone } from '@/models'
+import type { GroceryItem, SyncSnapshot, Tombstone } from '@/models'
 import { DEVICE_ONLY_SETTINGS, SYNCED_TABLES, SYNC_VERSION } from '@/models'
+import { mergeGroceryLists } from '@/services/groceryAggregator'
 
 /**
  * Merging two phones' worth of a kitchen.
@@ -59,21 +60,6 @@ export function mergeSettings(local: Record_ | undefined, remote: Record_ | unde
   return merged
 }
 
-interface GroceryItemish {
-  key?: string
-  checked?: boolean
-  haveIt?: boolean
-  note?: string
-  aisleOverride?: string
-  quantityOverride?: GroceryQuantity[] | null
-  aisleUpdatedAt?: string
-  quantityUpdatedAt?: string
-  detailsUpdatedAt?: string
-  category?: string
-  updatedAt?: string
-  [field: string]: unknown
-}
-
 /**
  * A line's own stamp — empty when nobody has ever touched it.
  *
@@ -83,62 +69,90 @@ interface GroceryItemish {
  * phone. A line nobody has touched holds no opinion, and loses to one somebody
  * has.
  */
-function itemStamp(item: GroceryItemish): string {
-  return (item.updatedAt as string) ?? ''
+function itemStamp(item: GroceryItem): string {
+  return item.updatedAt ?? ''
 }
 
-function aisleStamp(item: GroceryItemish): string {
+function aisleStamp(item: GroceryItem): string {
   return item.aisleOverride ? item.aisleUpdatedAt ?? item.detailsUpdatedAt ?? itemStamp(item) : ''
 }
 
-function quantityStamp(item: GroceryItemish): string {
+function quantityStamp(item: GroceryItem): string {
   return item.quantityOverride === undefined ? '' : item.quantityUpdatedAt ?? item.detailsUpdatedAt ?? ''
 }
 
 /**
- * Two people shopping from one list.
- *
- * A grocery list is a single record, so "newest wins" meant the whole list
- * from one phone replaced the whole list from the other: she ticks milk, he
- * ticks bread a moment earlier, and his tick is simply gone — in a shop, which
- * is how people stop trusting a shared list.
- *
- * So the two halves of a list are settled differently. *Which lines exist* is
- * structural — a rebuilt or edited list replaces an older one wholesale, which
- * is what makes removing a line and regenerating the week work at all. *What
- * state each line is in* is per line. Check-offs and shopping detail edits
- * each use their own timestamp. A line the other phone removed a moment before yours was rebuilt comes
- * back, which is visible and fixable; a tick that vanishes is neither.
+ * Merge item states independently. The newer list supplies recipe-derived rows.
+ * Explicit purchases carry their own add and removal times to survive offline shopping.
  */
 export function mergeGroceryRecords(
   local: Record_ | undefined,
   remote: Record_ | undefined,
+  recoverLegacyPurchases = false,
 ): Record_ | undefined {
   const base = newer(local, remote)
   if (!base) return undefined
   const other = base === local ? remote : local
   if (!other) return base
 
-  const baseItems = (base.items as GroceryItemish[] | undefined) ?? []
-  const otherItems = (other.items as GroceryItemish[] | undefined) ?? []
-  if (!baseItems.length || !otherItems.length) return base
+  const baseItems = (base.items as GroceryItem[] | undefined) ?? []
+  const otherItems = (other.items as GroceryItem[] | undefined) ?? []
+  const removed = new Map(Object.entries((base.removedPurchases as Record<string, string> | undefined) ?? {}))
+  let changed = false
+  const otherRemovals = (other.removedPurchases as Record<string, string> | undefined) ?? {}
+  for (const [key, stamp] of Object.entries(otherRemovals)) {
+    if (stamp <= (removed.get(key) ?? '')) continue
+    removed.set(key, stamp)
+    changed = true
+  }
 
   // Keyed by ingredient, not by id: two phones that each built the week's list
   // before syncing gave the same onion two different ids.
-  const theirs = new Map<string, GroceryItemish>()
+  const theirs = new Map<string, GroceryItem>()
   for (const item of otherItems) if (item.key) theirs.set(item.key, item)
 
-  let changed = false
-  const items = baseItems.map((item) => {
-    const match = item.key ? theirs.get(item.key) : undefined
-    if (!match) return item
+  const isRemoved = (item: GroceryItem) => {
+    const stamp = removed.get(item.key)
+    return Boolean(stamp && (item.purchaseAddedAt
+      ? stamp >= item.purchaseAddedAt
+      : item.manual && item.sources?.some((source) => source.recipeTitle === 'Added by you')))
+  }
+  const items: GroceryItem[] = []
+  const seen = new Set<string>()
+  for (const item of baseItems) {
+    seen.add(item.key)
+    if (isRemoved(item)) {
+      changed = true
+      const replacement = theirs.get(item.key)
+      if (replacement?.purchaseAddedAt && !isRemoved(replacement)) items.push(replacement)
+      continue
+    }
+    const match = theirs.get(item.key)
+    if (!match || isRemoved(match)) {
+      items.push(item)
+      continue
+    }
     const newerStatus = itemStamp(match) > itemStamp(item)
     const newerAisle = aisleStamp(match) > aisleStamp(item)
     const newerQuantity = quantityStamp(match) > quantityStamp(item)
-    if (!newerStatus && !newerAisle && !newerQuantity) return item
+    const attachPurchase = !item.purchaseAddedAt && !item.manual &&
+      !item.manualPurchase && Boolean(match.purchaseAddedAt && match.manual)
+    const combined = attachPurchase ? mergeGroceryLists([match], [item])[0] : undefined
+    if (!newerStatus && !newerAisle && !newerQuantity && !attachPurchase) {
+      items.push(item)
+      continue
+    }
     changed = true
-    return {
+    items.push({
       ...item,
+      ...(combined ? {
+        manualPurchase: combined.manualPurchase,
+        purchaseAddedAt: combined.purchaseAddedAt,
+        quantities: combined.quantities,
+        sources: combined.sources,
+        optional: combined.optional,
+        pantryStaple: combined.pantryStaple,
+      } : {}),
       ...(newerStatus ? {
         checked: match.checked,
         haveIt: match.haveIt,
@@ -153,10 +167,18 @@ export function mergeGroceryRecords(
         quantityUpdatedAt: quantityStamp(newerQuantity ? match : item),
         detailsUpdatedAt: [item.detailsUpdatedAt ?? '', match.detailsUpdatedAt ?? ''].sort()[1],
       } : {}),
-    }
-  })
+    })
+  }
+  for (const item of otherItems) {
+    if (seen.has(item.key) || isRemoved(item)) continue
+    const recorded = item.purchaseAddedAt || (recoverLegacyPurchases && item.manual && !removed.has(item.key))
+    if (!recorded) continue
+    seen.add(item.key)
+    items.push(item)
+    changed = true
+  }
 
-  return changed ? { ...base, items } : base
+  return changed ? { ...base, items, removedPurchases: Object.fromEntries(removed) } : base
 }
 
 export interface MergeResult {
@@ -215,6 +237,29 @@ function mergeTable(
     if (updatedAt > tombstone.deletedAt) continue
     byId.delete(id)
     deletions.push(id)
+  }
+
+  if (table === 'groceryLists') {
+    const weeks = new Map<string, Record_>()
+    const idsOnDevice = new Map(local.map((row) => [recordId(row), row]))
+    for (const [id, row] of [...byId.entries()].sort(([left], [right]) => left.localeCompare(right))) {
+      if (typeof row.weekStart !== 'string') continue
+      const earlier = weeks.get(row.weekStart)
+      if (!earlier?.id) {
+        weeks.set(row.weekStart, row)
+        continue
+      }
+      const merged = { ...mergeGroceryRecords(earlier, row, true), id: earlier.id }
+      weeks.set(row.weekStart, merged)
+      byId.set(earlier.id, merged)
+      byId.delete(id)
+      if (idsOnDevice.has(id)) deletions.push(id)
+    }
+    return {
+      merged: [...byId.values()],
+      writes: [...byId.values()].filter((row) => row !== idsOnDevice.get(recordId(row))),
+      deletions,
+    }
   }
 
   return { merged: [...byId.values()], writes, deletions }

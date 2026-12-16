@@ -8,6 +8,7 @@ import {
   getGroceryList,
   rebuildGroceryList,
   removeRecipeFromGroceryList,
+  restoreGroceryStatus,
   setGroceryItemDetails,
   setPantryDecision,
   toggleGroceryItem,
@@ -255,5 +256,16 @@ describe('shopping from an existing list', () => {
     expect((await getGroceryList(WEEK))?.items).toMatchObject([
       { id: apple.id, checked: false, haveIt: false, quantities: [{ amount: 2 }] },
     ])
+  })
+})
+
+describe('grocery undo', () => {
+  it('keeps a newer pantry decision when an older check-off is undone', async () => {
+    await addManualGroceryItem(WEEK, 'milk')
+    const item = (await getGroceryList(WEEK))!.items[0]
+    const action = (await toggleGroceryItem(WEEK, item.id, true))!
+    await setPantryDecision(WEEK, item.id, true)
+    expect(await restoreGroceryStatus(WEEK, action)).toBe(false)
+    expect((await getGroceryList(WEEK))?.items[0]).toMatchObject({ checked: true, haveIt: true })
   })
 })

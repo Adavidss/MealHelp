@@ -177,13 +177,9 @@ export function GroceryPage() {
     }
   }
 
-  const changeList = async (
-    change: () => Promise<unknown>,
-    undoInfo?: { message: string; run: () => Promise<void> },
-  ) => {
+  const changeList = async (change: () => Promise<unknown>) => {
     try {
       await change()
-      if (undoInfo) setUndo({ week: weekStart, ...undoInfo })
       return true
     } catch {
       toast('Could not update the list. Please try again.', { tone: 'error' })
@@ -201,14 +197,29 @@ export function GroceryPage() {
       const next = rows[index + 1] ?? rows[index - 1]
       pendingFocus.current = { trigger, nextId: next ? checkboxId(next.id) : undefined }
     }
-    const updated = await changeList(
+    const updated = await changeStatus(
       () => toggleGroceryItem(weekStart, item.id, !wasDone),
-      {
-        message: wasDone ? `Put ${item.name} back` : `Checked off ${item.name}`,
-        run: () => restoreGroceryStatus(weekStart, item),
-      },
+      wasDone ? `Put ${item.name} back` : `Checked off ${item.name}`,
     )
     if (!updated && pendingFocus.current?.trigger === trigger) pendingFocus.current = null
+  }
+
+  const changeStatus = async (apply: () => ReturnType<typeof toggleGroceryItem>, message: string) => {
+    let changed = false
+    await changeList(async () => {
+      const change = await apply()
+      if (!change) return
+      changed = true
+      setUndo({
+        week: weekStart,
+        message,
+        run: async () => {
+          const restored = await restoreGroceryStatus(weekStart, change)
+          if (!restored) toast('This item changed since your last action.')
+        },
+      })
+    })
+    return changed
   }
 
   const jumpTo = (id: string) => {
@@ -425,20 +436,20 @@ export function GroceryPage() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => void changeList(() => setPantryDecision(weekStart, item.id, true), {
-                      message: `Already have ${item.name}`,
-                      run: () => restoreGroceryStatus(weekStart, item),
-                    })}
+                    onClick={() => void changeStatus(
+                      () => setPantryDecision(weekStart, item.id, true),
+                      `Already have ${item.name}`,
+                    )}
                   >
                     Have it
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    onClick={() => void changeList(() => setPantryDecision(weekStart, item.id, false), {
-                      message: `Moved ${item.name} to your list`,
-                      run: () => restoreGroceryStatus(weekStart, item),
-                    })}
+                    onClick={() => void changeStatus(
+                      () => setPantryDecision(weekStart, item.id, false),
+                      `Moved ${item.name} to your list`,
+                    )}
                   >
                     Need it
                   </button>

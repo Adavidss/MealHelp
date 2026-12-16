@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '@/db/database'
+import { addManualGroceryItem, getGroceryList, removeGroceryItem } from '@/db/grocery'
 import { deleteRecipe } from '@/db/recipes'
 import { openSnapshot, sealSnapshot, type SealedSnapshot } from './crypto'
 import {
@@ -81,6 +82,7 @@ afterEach(async () => {
   clearHousehold()
   vi.unstubAllGlobals()
   await db.recipes.clear()
+  await db.groceryLists.clear()
   await db.deletions.clear()
 })
 
@@ -153,6 +155,78 @@ describe('syncNow', () => {
     await syncNow()
 
     expect([...shelf.values()][0].writtenAt).toBe(first)
+  })
+
+  it('publishes both offline adds even when the shared list timestamp already matches', async () => {
+    const week = '2026-12-07'
+    await addManualGroceryItem(week, 'milk')
+    await syncNow()
+    await addManualGroceryItem(week, 'bread')
+    const remote = await whatTheHouseholdHolds()
+    const list = remote.tables.groceryLists[0]
+    const later = '2099-01-01T00:00:00.000Z'
+    list.updatedAt = later
+    // Add a purchase on the simulated second shopper using the same stored list.
+    list.items = [...(list.items as object[]), {
+      id: 'eggs', key: 'egg', name: 'Eggs', manual: true, purchaseAddedAt: later,
+      checked: false, category: 'Dairy & Eggs', quantities: [], sources: [],
+    }]
+    await otherPhonePushes(remote)
+    expect((await syncNow()).status).toBe('ok')
+    const local = await getGroceryList(week)
+    expect(local?.items.map((item) => item.name).sort()).toEqual(['Bread', 'Eggs', 'Milk'])
+    expect((await whatTheHouseholdHolds()).tables.groceryLists[0].items).toHaveLength(3)
+
+    const bread = local!.items.find((item) => item.name === 'Bread')!
+    await removeGroceryItem(week, bread.id)
+    await syncNow()
+    expect((await whatTheHouseholdHolds()).tables.groceryLists[0].items).toHaveLength(2)
+  })
+
+  it('keeps groceries added while an encrypted upload is in flight', async () => {
+    const week = '2026-12-07'
+    await addManualGroceryItem(week, 'milk')
+    await syncNow()
+    const remote = await whatTheHouseholdHolds()
+    const list = remote.tables.groceryLists[0]
+    const stamp = '2099-01-01T00:00:00.000Z'
+    list.updatedAt = stamp
+    list.items = (list.items as object[]).map((item) => ({ ...item, checked: true, updatedAt: stamp }))
+    await otherPhonePushes(remote)
+    await addManualGroceryItem(week, 'apples')
+
+    const worker = fakeWorker()
+    let addedDuringUpload = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT' && !addedDuringUpload) {
+        await addManualGroceryItem(week, 'bread')
+        addedDuringUpload = true
+      }
+      return worker(input, init)
+    }))
+
+    expect((await syncNow()).status).toBe('ok')
+    expect(addedDuringUpload).toBe(true)
+    const items = (await getGroceryList(week))?.items ?? []
+    expect(items.map((item) => item.name).sort()).toEqual(['Apples', 'Bread', 'Milk'])
+    expect(items.find((item) => item.name === 'Milk')?.checked).toBe(true)
+    await syncNow()
+    expect((await whatTheHouseholdHolds()).tables.groceryLists[0].items).toHaveLength(3)
+  })
+
+  it('reports repeated upload conflicts without applying the stale snapshot locally', async () => {
+    await syncNow()
+    const held = await whatTheHouseholdHolds()
+    held.tables.recipes = [makeRecipe({ id: 'theirs', title: 'Their soup' }) as unknown as Record<string, unknown>]
+    await otherPhonePushes(held)
+    await db.recipes.put(makeRecipe({ id: 'mine', title: 'My soup' }))
+    const worker = fakeWorker()
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PUT' ? new Response('{}', { status: 409 }) : worker(input, init),
+    ))
+    expect((await syncNow()).status).toBe('error')
+    expect(await db.recipes.get('theirs')).toBeUndefined()
+    expect(await db.recipes.get('mine')).toBeDefined()
   })
 
   it('says so plainly when the code does not open the data', async () => {

@@ -218,6 +218,7 @@ export function mergeGroceryLists(
         optional: undefined,
       } : {}),
       id: old.id,
+      purchaseAddedAt: old.purchaseAddedAt,
       checked: old.checked,
       haveIt: old.haveIt,
       note: old.note ?? item.note,
