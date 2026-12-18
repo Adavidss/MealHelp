@@ -33,7 +33,7 @@ export default defineConfig({
         short_name: 'MealHelp',
         description:
           'Plan the week, generate one grocery list, and cook from recipes that all look the same.',
-        theme_color: '#b4541f',
+        theme_color: '#1756D1',
         background_color: '#fdf8f3',
         display: 'standalone',
         scope: BASE,

@@ -24,18 +24,19 @@ try {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const source = await readFile(join(root, 'public/favicon.svg'))
+const background = '#1756D1'
 
 const OUTPUTS = [
   { name: 'icon-192.png', size: 192 },
   { name: 'icon-512.png', size: 512 },
   // iOS ignores transparency and squares the corners itself.
-  { name: 'apple-touch-icon.png', size: 180 },
+  { name: 'apple-touch-icon.png', size: 180, opaque: true },
 ]
 
-for (const { name, size } of OUTPUTS) {
-  await sharp(source, { density: 384 })
-    .resize(size, size)
-    .png({ compressionLevel: 9 })
+for (const { name, size, opaque } of OUTPUTS) {
+  const icon = sharp(source, { density: 384 }).resize(size, size)
+  if (opaque) icon.flatten({ background })
+  await icon.png({ compressionLevel: 9 })
     .toFile(join(root, 'public', name))
   console.log(`wrote public/${name} (${size}×${size})`)
 }
@@ -53,7 +54,7 @@ const maskable = await sharp({
     width: MASKABLE,
     height: MASKABLE,
     channels: 4,
-    background: '#b4541f',
+    background,
   },
 })
   .composite([{ input: artwork, top: pad, left: pad }])
