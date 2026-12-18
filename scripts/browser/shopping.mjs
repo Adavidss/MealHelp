@@ -97,7 +97,7 @@ async function reload() {
   await chrome.wait("!window.beforeShoppingTestReload && document.querySelector('main h1')?.textContent === 'Grocery list'")
 }
 
-async function importBackup(data) {
+async function importBackup(data, replace = false) {
   const file = join(scratch, 'fixture.json')
   await writeFile(file, JSON.stringify(data))
   await chrome.wait("document.querySelector('main h1')?.textContent === 'Settings'")
@@ -108,8 +108,9 @@ async function importBackup(data) {
   })
   assert.ok(nodeId, 'The Settings backup picker is available')
   await chrome.send('DOM.setFileInputFiles', { nodeId, files: [file] })
-  await chrome.click(button("Merge with what's here"))
-  await chrome.wait("document.body.innerText.includes('Merged the backup')")
+  await chrome.click(button(replace ? 'Replace everything' : "Merge with what's here"))
+  const message = replace ? 'Replaced everything with the backup' : 'Merged the backup'
+  await chrome.wait(`document.body.innerText.includes(${JSON.stringify(message)})`)
 }
 
 async function upgradeFromBaseline(base) {
@@ -133,11 +134,16 @@ async function upgradeFromBaseline(base) {
   const usesOldAdd = await chrome.evaluate(`Boolean(${oldAdd})`)
   await chrome.fill(usesOldAdd ? oldAdd : newAdd, 'Tea bags')
   await chrome.click(button(usesOldAdd ? 'Add' : 'Add item'))
+  await chrome.click(button('Details for Tea bags'))
+  await chrome.fill(selector('dialog[open] input'), '3')
+  await chrome.click(button('Save'))
+  await chrome.wait(`(${row('Tea bags')})?.textContent.includes('3')`)
   await chrome.click(row('Tea bags'))
   await waitFor(async () => (await readTable('groceryLists'))[0]?.items.some(
     (item) => item.name === 'Tea bags' && item.checked,
   ), 'the saved check-off in the previous release')
   const savedBefore = await readTable('recipes')
+  const groceriesBefore = await readTable('groceryLists')
 
   release = candidate
   await chrome.evaluate('navigator.serviceWorker.ready.then(reg => reg.update()).then(() => true)')
@@ -147,9 +153,10 @@ async function upgradeFromBaseline(base) {
   await chrome.wait(status('List complete!'))
   await chrome.wait(artworkLoaded('shop-done'))
   assert.deepEqual(await readTable('recipes'), savedBefore)
+  assert.deepEqual(await readTable('groceryLists'), groceriesBefore)
   await chrome.click(button('Done (1)'))
   await chrome.wait(`(${row('Tea bags')})?.querySelector('input').checked`)
-  process.stdout.write('Same-origin update preserved the saved recipe and the checked item.\n')
+  process.stdout.write('Same-origin update preserved the full recipe and grocery records, including the quantity edit and check-off.\n')
 }
 
 async function shop() {
@@ -472,10 +479,12 @@ async function checkOffline() {
     return label.contains(document.elementFromPoint(left + 26, top + height / 2))
   })()`)
   await chrome.wait(`(${row('Lemons')})?.textContent.includes('4')`)
+  await chrome.click(frozen)
+  await chrome.wait(status('51 left'))
   await chrome.click(row('Lemons'))
-  await chrome.wait(status('51 left'))
+  await chrome.wait(status('50 left'))
   await reload()
-  await chrome.wait(status('51 left'))
+  await chrome.wait(status('50 left'))
   const undo = button('Undo')
   await chrome.wait(`document.getElementById((${undo})?.getAttribute('aria-describedby'))?.textContent === 'Checked off Lemons'`)
   const { nodes } = await chrome.send('Accessibility.getFullAXTree')
@@ -506,12 +515,13 @@ async function checkOffline() {
   await chrome.evaluate(`(${undo}).focus()`)
   await chrome.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
   await chrome.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
-  await chrome.wait(status('52 left'))
+  await chrome.wait(status('51 left'))
   await chrome.wait(`document.activeElement === (${row('Lemons')})?.querySelector('input') &&
     !document.activeElement.checked`)
   await chrome.click(row('Lemons'))
-  await chrome.wait(status('51 left'))
-  await chrome.click(button('Done (1)'))
+  await chrome.wait(status('50 left'))
+  await chrome.click(button('Done (2)'))
+  await chrome.wait(`(${frozen})?.querySelector('input').checked`)
   await chrome.wait(`(${row('Lemons')})?.querySelector('input').checked`)
   assert.deepEqual(await readTable('recipes'), recipeBeforeBackup)
   await chrome.evaluate("location.hash = '#/'")
@@ -530,6 +540,57 @@ async function checkOffline() {
   assert.deepEqual(backup.data.priceBook, [price])
   assert.ok(backup.data.groceryLists.find((list) => list.weekStart === week).items.some((item) => item.name === 'Lemons' && item.checked))
   process.stdout.write('Offline reload kept the active aisle in view and let the shopper undo the last check-off. The saved recipe data survived merge and offline export.\n')
+}
+
+async function checkMissingShoppingAisle() {
+  await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
+  const aisleSelector = selector('select[aria-label="Jump to aisle"]')
+  await chrome.wait(aisleSelector)
+  const middle = await chrome.evaluate(`(() => {
+    const sections = [...document.querySelectorAll('[data-shopping-aisle]')]
+    const index = Math.floor(sections.length / 2)
+    const current = sections[index], next = sections[index + 1]
+    window.scrollTo(0, scrollY + current.querySelector('[data-shopping-item]').getBoundingClientRect().top -
+      document.querySelector('main form').parentElement.parentElement.offsetHeight - 4)
+    return { current: current.dataset.shoppingAisle, next: next.dataset.shoppingAisle, scrollBefore: Math.round(scrollY) }
+  })()`)
+  assert.ok(middle.scrollBefore > 500)
+
+  // An incoming write reaches IndexedDB while the interrupted page is showing
+  // an older view. Use a separate, native connection to isolate that timing.
+  await chrome.evaluate(`new Promise((resolve, reject) => {
+    const open = indexedDB.open('mealhelp')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const tx = db.transaction('groceryLists', 'readwrite')
+      const store = tx.objectStore('groceryLists')
+      const lookup = store.index('weekStart').get(${JSON.stringify(week)})
+      lookup.onsuccess = () => {
+        const list = lookup.result
+        store.put({ ...list, items: list.items.map(item =>
+          item.category === ${JSON.stringify(middle.current)} ? { ...item, checked: true } : item) })
+      }
+      tx.oncomplete = () => { db.close(); resolve(true) }
+      tx.onerror = () => { db.close(); reject(tx.error) }
+    }
+  })`)
+  await reload()
+  await chrome.wait(`document.querySelector('main progress') && ![...document.querySelectorAll('[data-shopping-aisle]')]
+    .some(section => section.dataset.shoppingAisle === ${JSON.stringify(middle.current)})`)
+  await chrome.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  const result = await chrome.evaluate(`(() => {
+    const next = [...document.querySelectorAll('[data-shopping-aisle]')]
+      .find(section => section.dataset.shoppingAisle === ${JSON.stringify(middle.next)})
+    const first = next?.querySelector('label')
+    const r = first?.getBoundingClientRect()
+    return { scrollAfter: Math.round(scrollY), nextItemVisible: Boolean(r && first.contains(
+      document.elementFromPoint(r.left + 26, r.top + r.height / 2))) }
+  })()`)
+  const evidence = { ...middle, ...result }
+  process.stdout.write(`Interrupted aisle: ${JSON.stringify(evidence)}\n`)
+  if (artifactDir) await chrome.screenshot(join(artifactDir, 'interrupted-aisle.png'))
+  assert.equal(result.nextItemVisible, true, 'The next aisle can be shopped after the active aisle disappears')
 }
 
 async function checkSimpleNavigation() {
@@ -722,6 +783,65 @@ async function checkFirstRun(base) {
   process.stdout.write('Fresh 320px install saved a recipe, added its groceries, and kept a check-off after reload.\n')
 }
 
+async function checkWeeklyComposition() {
+  const weeklyStart = '2027-01-04'
+  const quantities = [[1, 'kg'], [500, 'g'], [1, 'bunch']]
+  const recipes = quantities.map(([quantity, unit], index) => ({
+    ...recipe,
+    id: `weekly-dinner-${index}`,
+    title: `Weekly dinner ${index + 1}`,
+    ingredients: [{
+      id: `weekly-carrots-${index}`, ingredientName: 'Carrots',
+      originalText: `${quantity} ${unit} carrots`, quantity, unit, groceryCategory: 'Produce',
+    }],
+  }))
+  await chrome.evaluate("location.hash = '#/settings'")
+  await importBackup({ ...fixture, data: {
+    recipes,
+    mealPlans: [{ ...fixture.data.mealPlans[0], id: 'composed-week', weekStart: weeklyStart }],
+    plannedMeals: recipes.map((entry, index) => ({
+      ...fixture.data.plannedMeals[0], id: `planned-${entry.id}`, planId: 'composed-week',
+      date: `2027-01-0${4 + index}`, recipeId: entry.id,
+    })),
+  } })
+  await chrome.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+  await chrome.send('Emulation.setDeviceMetricsOverride', {
+    width: 1200, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  await chrome.evaluate(`location.hash = '#/plan/${weeklyStart}'`)
+  await chrome.wait(status('Weekly dinner 3'))
+  await chrome.click(`[...document.querySelectorAll('main [draggable="true"] button')]
+    .find(candidate => candidate.textContent.includes('Weekly dinner 1'))`)
+  await chrome.fill(selector('dialog[open] #servings'), '8')
+  await waitFor(async () => (await readTable('plannedMeals')).some(
+    (meal) => meal.id === 'planned-weekly-dinner-0' && meal.servings === 8,
+  ), 'changed servings for the first dinner')
+  await chrome.click(button('Close'))
+  await chrome.click(button('Grocery list'))
+  await chrome.wait(`location.hash === '#/grocery?week=${weeklyStart}'`)
+  await chrome.wait(row('Carrots'))
+  const add = selector('input[aria-label="Add or find a grocery item"]')
+  await chrome.fill(add, '2 paper towels')
+  await chrome.click(button('Add item'))
+  await chrome.wait(row('Paper towels'))
+  const list = (await readTable('groceryLists')).find((entry) => entry.weekStart === weeklyStart)
+  const carrots = list.items.find((item) => item.key === 'carrot')
+  assert.equal(carrots.sources.length, 3)
+  assert.equal(carrots.quantities.length, 2)
+  assert.ok(carrots.quantities.some(({ unit, amount }) => unit === 'kg' && amount === 2.5))
+  assert.ok(carrots.quantities.some(({ unit, amount }) => unit === 'bunch' && amount === 1))
+  assert.equal(list.items.filter((item) => item.manual && item.category === 'Household').length, 1)
+  assert.equal(await chrome.evaluate('document.documentElement.scrollWidth'), 1200)
+  if (artifactDir) await chrome.screenshot(join(artifactDir, 'desktop-weekly-trip.png'))
+  process.stdout.write('Three dinners combined compatible weights, kept the bunch separate, and accepted a household purchase on desktop.\n')
+
+  await chrome.evaluate("location.hash = '#/settings'")
+  await importBackup(fixture, true)
+  assert.deepEqual(await readTable('recipes'), [recipe])
+  assert.deepEqual(await readTable('groceryLists'), [])
+  process.stdout.write('Replacing a backup in the disposable profile removed the previous list and restored the exact fixture recipe.\n')
+}
+
 try {
   await prepareBuilds()
   const base = await serveBuilds()
@@ -745,9 +865,20 @@ try {
   await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
   await chrome.wait(status('52 left'))
   await checkOffline()
+  await checkMissingShoppingAisle()
   await checkCookingRecovery()
+  const offlineLists = await readTable('groceryLists')
+  await chrome.send('Network.emulateNetworkConditions', {
+    offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+  })
+  await chrome.wait('navigator.onLine')
+  await chrome.evaluate(`location.hash = '#/grocery?week=${week}'`)
+  await reload()
+  assert.deepEqual(await readTable('groceryLists'), offlineLists)
+  process.stdout.write('Reconnecting and reloading preserved the offline grocery records exactly.\n')
   assert.deepEqual(chrome.exceptions, [])
   await checkFirstRun(base)
+  await checkWeeklyComposition()
 } catch (error) {
   if (chrome) {
     const diagnostics = await chrome.evaluate(`navigator.serviceWorker?.getRegistration().then(reg => ({

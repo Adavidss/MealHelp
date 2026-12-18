@@ -6,6 +6,7 @@ interface ShoppingPosition {
   documentStart: number
   week: string
   aisle: string
+  nearbyAisles?: string[]
   item: string
   offset: number
 }
@@ -45,11 +46,15 @@ export function useShoppingPosition(
       }) : undefined
       const aisle = row?.closest<HTMLElement>(AISLE)?.dataset.shoppingAisle
       const item = row?.dataset.shoppingItem
+      const aisles = [...page.querySelectorAll<HTMLElement>(AISLE)]
+        .map((section) => section.dataset.shoppingAisle ?? '')
+      const index = aisle ? aisles.indexOf(aisle) : -1
       store(row && aisle && item ? {
         entry,
         documentStart: performance.timeOrigin,
         week,
         aisle,
+        nearbyAisles: [...aisles.slice(index + 1), ...aisles.slice(0, index).reverse()],
         item,
         offset: row.getBoundingClientRect().top - toolbarBounds.bottom,
       } : null)
@@ -65,13 +70,18 @@ export function useShoppingPosition(
     const resume = saved?.entry === entry && saved.week === week &&
       saved.documentStart !== performance.timeOrigin && Number.isFinite(saved.offset) ? saved : null
     const frame = resume ? requestAnimationFrame(() => {
-      const aisle = [...page.querySelectorAll<HTMLElement>(AISLE)].find(
-        (section) => section.dataset.shoppingAisle === resume.aisle,
-      )
+      const sections = [...page.querySelectorAll<HTMLElement>(AISLE)]
+      const byAisle = new Map(sections.map((section) => [section.dataset.shoppingAisle, section]))
+      const aisle = byAisle.get(resume.aisle)
+      // An aisle can disappear while the tab is interrupted. Continue forward
+      // through the remaining aisles, then fall back to the nearest earlier one.
+      const nearby = Array.isArray(resume.nearbyAisles)
+        ? resume.nearbyAisles.map((name) => byAisle.get(name)).find(Boolean)
+        : undefined
       const item = [...(aisle?.querySelectorAll<HTMLElement>(ROW) ?? [])].find(
         (row) => row.dataset.shoppingItem === resume.item,
       )
-      const target = item ?? aisle?.querySelector('h2')
+      const target = item ?? (aisle ?? nearby)?.querySelector('h2')
       if (target) {
         const offset = item ? Math.max(0, Math.min(resume.offset, 64)) : 8
         window.scrollBy(0, target.getBoundingClientRect().top - toolbar.offsetHeight - offset)
