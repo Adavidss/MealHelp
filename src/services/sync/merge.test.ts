@@ -108,6 +108,31 @@ describe('mergeSnapshots', () => {
 })
 
 describe('grocery line edits', () => {
+  it('keeps earlier purchase coverage from a reduced plan alongside a newer aisle edit', () => {
+    const firstBuild = '2026-07-30T10:00:00.000Z'
+    const reduced = {
+      id: 'list', updatedAt: EARLY, generatedAt: EARLY,
+      items: [{
+        key: 'carrot', quantities: [{ amount: 0.5, unit: 'kg' }], checked: true, updatedAt: firstBuild,
+        quantityReview: { covered: [{ amount: 1, unit: 'kg' }] },
+      }],
+    }
+    const moved = {
+      id: 'list', updatedAt: LATE, generatedAt: firstBuild,
+      items: [{
+        key: 'carrot', quantities: [{ amount: 1, unit: 'kg' }], checked: true, updatedAt: firstBuild,
+        aisleOverride: 'Frozen', aisleUpdatedAt: LATE,
+      }],
+    }
+    const merged = mergeGroceryRecords(moved, reduced)
+    expect(merged?.items).toMatchObject([{
+      checked: true, updatedAt: firstBuild, category: 'Frozen',
+      quantities: [{ amount: 0.5, unit: 'kg' }],
+      quantityReview: { covered: [{ amount: 1, unit: 'kg' }] },
+    }])
+    expect(mergeGroceryRecords(reduced, moved)).toEqual(merged)
+  })
+
   it('keeps an earlier check-off when a second phone changes the aisle and quantity', () => {
     const checked = {
       id: 'list', updatedAt: EARLY,
@@ -146,6 +171,70 @@ describe('grocery line edits', () => {
     const merged = mergeGroceryRecords(aisleEdit, quantityEdit)
     expect(merged?.items).toMatchObject([{ category: 'Other', quantityOverride: [{ amount: 2 }] }])
     expect(mergeGroceryRecords(quantityEdit, aisleEdit)).toEqual(merged)
+  })
+
+  it('keeps the unmet portion when an offline check covers the pre-rebuild quantity', () => {
+    const olderBuild = '2026-07-31T10:00:00.000Z'
+    const checkedAt = '2026-08-03T10:00:00.000Z'
+    const rebuilt = {
+      id: 'list', updatedAt: LATE, generatedAt: LATE,
+      items: [{ id: 'carrot-row', key: 'carrot', quantities: [{ amount: 4 }], checked: false, updatedAt: olderBuild }],
+    }
+    const offlineCheck = {
+      id: 'list', updatedAt: checkedAt, generatedAt: olderBuild,
+      items: [{ id: 'carrot-row', key: 'carrot', quantities: [{ amount: 2 }], checked: true, updatedAt: checkedAt }],
+    }
+    const merged = mergeGroceryRecords(rebuilt, offlineCheck)
+    expect(merged).toMatchObject({
+      generatedAt: LATE,
+      items: [{
+        quantities: [{ amount: 4 }], checked: false, updatedAt: checkedAt,
+        quantityReview: { covered: [{ amount: 2 }] },
+      }],
+    })
+    expect(mergeGroceryRecords(offlineCheck, rebuilt)).toEqual(merged)
+    expect(mergeGroceryRecords(merged, offlineCheck)).toEqual(merged)
+  })
+
+  it('reopens just the added purchase when it syncs into a checked planned row', () => {
+    const olderBuild = '2026-07-31T10:00:00.000Z'
+    const checkedAt = '2026-08-03T10:00:00.000Z'
+    const planned = {
+      id: 'list', updatedAt: checkedAt, generatedAt: LATE,
+      items: [{
+        id: 'planned', key: 'carrot', quantities: [{ amount: 4 }], checked: true, updatedAt: checkedAt,
+        sources: [{ recipeTitle: 'Roast', originalText: '4 carrots' }],
+      }],
+    }
+    const explicit = {
+      id: 'list', updatedAt: EARLY, generatedAt: olderBuild,
+      items: [{
+        id: 'manual', key: 'carrot', quantities: [{ amount: 2 }], manual: true, checked: false,
+        purchaseAddedAt: EARLY, updatedAt: EARLY,
+        sources: [{ recipeTitle: 'Added by you', originalText: '2 carrots' }],
+      }],
+    }
+
+    const merged = mergeGroceryRecords(planned, explicit)
+    expect(merged?.items).toMatchObject([{
+      id: 'planned', quantities: [{ amount: 6 }], checked: false,
+      quantityReview: { covered: [{ amount: 4 }] },
+      manualPurchase: { quantities: [{ amount: 2 }] },
+    }])
+    expect(mergeGroceryRecords(explicit, planned)).toEqual(merged)
+    expect(mergeGroceryRecords(merged, explicit)).toEqual(merged)
+
+    const addedAt = '2026-08-04T10:00:00.000Z'
+    const laterPurchase = {
+      ...explicit,
+      updatedAt: addedAt,
+      items: explicit.items.map((item) => ({ ...item, updatedAt: addedAt, purchaseAddedAt: addedAt })),
+    }
+    const laterMerged = mergeGroceryRecords(planned, laterPurchase)
+    expect(laterMerged?.items).toMatchObject([{
+      checked: false, updatedAt: addedAt, quantityReview: { covered: [{ amount: 4 }] },
+    }])
+    expect(mergeGroceryRecords(laterMerged, laterPurchase)).toEqual(laterMerged)
   })
 
   it('keeps a newer plan rebuild when an older copy of the list has a later aisle edit', () => {

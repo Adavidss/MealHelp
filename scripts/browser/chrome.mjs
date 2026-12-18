@@ -35,7 +35,6 @@ export async function openChrome(profile) {
     child.kill()
     await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'Chrome to exit')
   }
-  let socket
   try {
     const port = await waitFor(async () => {
       if (startupError) return true
@@ -43,16 +42,31 @@ export async function openChrome(profile) {
       return Number(address.split('\n')[0])
     }, 'the isolated Chrome debugging port')
     if (startupError) throw startupError
-    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-    socket = new WebSocket(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl)
-    await new Promise((resolve, reject) => {
-      socket.addEventListener('open', resolve, { once: true })
-      socket.addEventListener('error', reject, { once: true })
-    })
+    const targets = async () => (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+    const initial = (await targets()).find((target) => target.type === 'page')
+    const client = await connectTarget(initial.webSocketDebuggerUrl, close)
+    return {
+      ...client,
+      async openTab(url) {
+        const { targetId } = await client.send('Target.createTarget', { url, background: true })
+        const target = await waitFor(async () => (await targets()).find(
+          (entry) => entry.id === targetId,
+        ), 'the second disposable Chrome tab')
+        return connectTarget(target.webSocketDebuggerUrl, () => client.send('Target.closeTarget', { targetId }))
+      },
+    }
   } catch (error) {
     await close()
     throw new Error(`Could not start Chrome. Set CHROME_BIN to a Chrome or Chromium executable.\n${stderr}`, { cause: error })
   }
+}
+
+async function connectTarget(url, close) {
+  const socket = new WebSocket(url)
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', reject, { once: true })
+  })
 
   const requests = new Map()
   const exceptions = []

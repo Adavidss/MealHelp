@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react'
-import { recordCookEvent, recordFeedback } from '@/db/cookEvents'
-import { updatePlannedMeal } from '@/db/plans'
+import { useEffect, useRef, useState } from 'react'
+import { finishCookSession } from '@/db/cookEvents'
 import {
   FEEDBACK_TAGS,
   FEEDBACK_TAG_LABELS,
@@ -19,6 +18,7 @@ interface FinishCookingDialogProps {
   open: boolean
   recipe: Recipe
   defaultServings: number
+  eventId?: string
   plannedMealId?: string
   onClose: () => void
   onDone: () => void
@@ -33,6 +33,7 @@ export function FinishCookingDialog({
   open,
   recipe,
   defaultServings,
+  eventId,
   plannedMealId,
   onClose,
   onDone,
@@ -44,6 +45,7 @@ export function FinishCookingDialog({
   const [rating, setRating] = useState<number>()
   const [tags, setTags] = useState<FeedbackTag[]>([])
   const [saving, setSaving] = useState(false)
+  const savePending = useRef(false)
 
   useEffect(() => {
     if (open) {
@@ -52,40 +54,38 @@ export function FinishCookingDialog({
     }
   }, [open, defaultServings])
 
-  const leftovers = Math.max(0, made - eaten)
+  const changeMade = (count: number) => {
+    setMade(count)
+    setEaten((previous) => Math.min(previous, count))
+  }
+
+  const leftovers = made - eaten
 
   const save = async () => {
+    if (savePending.current) return
+    savePending.current = true
     setSaving(true)
     try {
-      const event = await recordCookEvent({
+      const event = await finishCookSession({
         recipe,
+        eventId,
         servingsMade: made,
         servingsConsumed: eaten,
         plannedMealId,
-      })
+      }, verdict || rating != null || tags.length ? { verdict, rating, tags } : undefined)
 
-      if (verdict || rating != null || tags.length) {
-        await recordFeedback({
-          recipeId: recipe.id,
-          cookEventId: event.id,
-          verdict,
-          rating,
-          tags,
-        })
-      }
-
-      if (plannedMealId) {
-        await updatePlannedMeal(plannedMealId, { sourceCookEventId: event.id })
-      }
-
+      const loggedLeftovers = event.remainingServings
       toast(
-        leftovers > 0
-          ? `Logged. ${leftovers} serving${leftovers === 1 ? '' : 's'} of ${recipe.title} left over.`
+        loggedLeftovers > 0
+          ? `Logged. ${loggedLeftovers} serving${loggedLeftovers === 1 ? '' : 's'} of ${recipe.title} left over.`
           : 'Logged.',
         { tone: 'success' },
       )
       onDone()
+    } catch {
+      toast('Could not save this cook. Please try again.', { tone: 'error' })
     } finally {
+      savePending.current = false
       setSaving(false)
     }
   }
@@ -94,10 +94,10 @@ export function FinishCookingDialog({
     <Modal
       open={open}
       title="How did it go?"
-      onClose={onClose}
+      onClose={() => { if (!savePending.current) onClose() }}
       footer={
         <>
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
+          <button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>
             Not now
           </button>
           <button
@@ -113,7 +113,7 @@ export function FinishCookingDialog({
     >
       <div className="field">
         <span className="field-label">Servings made</span>
-        <Stepper value={made} onChange={setMade} min={1} label="servings made" />
+        <Stepper value={made} onChange={changeMade} min={1} label="servings made" />
       </div>
 
       <div className="field">

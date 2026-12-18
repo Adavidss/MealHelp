@@ -2,7 +2,8 @@ import type { GroceryItem, GroceryQuantity } from '@/models'
 import { parseIngredient } from '@/services/ingredientParser'
 import { combineQuantities, convert, dimensionOf, formatShoppingQuantity } from '@/services/unitConversion'
 
-type ShopperQuantity = Pick<GroceryItem, 'quantities' | 'quantityOverride' | 'quantityReview'>
+type ShopperQuantity = Pick<GroceryItem, 'quantities' | 'quantityOverride' | 'quantityReview'> &
+  Partial<Pick<GroceryItem, 'checked' | 'haveIt'>>
 type MeasuredQuantity = GroceryQuantity & { amount: number }
 
 function isMeasured(quantity: GroceryQuantity): quantity is MeasuredQuantity {
@@ -18,16 +19,14 @@ export function remainingGroceryQuantities(
   needed: GroceryQuantity[],
   covered: GroceryQuantity[],
 ): GroceryQuantity[] | null {
-  if (!needed.length || !covered.length || !needed.every(isMeasured) || !covered.every(isMeasured)) {
-    return null
-  }
-
-  const wanted = combineQuantities(needed).filter(isMeasured)
-  const owned = combineQuantities(covered).filter(isMeasured)
+  const wanted = combineQuantities(needed.filter(isMeasured)).filter(isMeasured)
+  const owned = combineQuantities(covered.filter(isMeasured)).filter(isMeasured)
   const wantedDimensions = new Set(wanted.map((quantity) => dimensionOf(quantity.unit)))
-  if (owned.some((quantity) => !wantedDimensions.has(dimensionOf(quantity.unit)))) return null
+  // A canceled meal can remove an entire unit from the plan. Keep coverage
+  // for dimensions that still match, and leave new dimensions untouched.
+  if (!owned.some((quantity) => wantedDimensions.has(dimensionOf(quantity.unit)))) return null
 
-  return wanted.flatMap((quantity) => {
+  const measured = wanted.flatMap((quantity) => {
     const old = owned.find((entry) => dimensionOf(entry.unit) === dimensionOf(quantity.unit))
     if (!old) return [quantity]
     const coveredAmount = convert(old.amount, old.unit, quantity.unit) ?? 0
@@ -37,11 +36,18 @@ export function remainingGroceryQuantities(
       : Math.ceil(quantity.amount) - Math.ceil(coveredAmount)
     return amount > 0 ? [{ ...quantity, amount }] : []
   })
+
+  // Retain new descriptions for the shopper to assess alongside the measured
+  // remainder. Only an unchanged description can carry over as covered.
+  const ownedDescriptions = new Set(covered.filter((quantity) => !isMeasured(quantity)).map(formatShoppingQuantity))
+  const descriptions = needed.filter((quantity) => !isMeasured(quantity) &&
+    !ownedDescriptions.has(formatShoppingQuantity(quantity)))
+  return [...measured, ...descriptions]
 }
 
 export function groceryQuantities(item: ShopperQuantity): GroceryQuantity[] {
   if (item.quantityOverride) return item.quantityOverride
-  if (!item.quantityReview) return item.quantities
+  if (!item.quantityReview || item.checked || item.haveIt) return item.quantities
   return remainingGroceryQuantities(item.quantities, item.quantityReview.covered) ?? item.quantities
 }
 

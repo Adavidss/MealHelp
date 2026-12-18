@@ -57,3 +57,44 @@ export const fixture = {
     }],
   },
 }
+
+const additionalAisles = {
+  Produce: ['Asparagus', 'Green apples', 'Beets', 'Celery', 'Dates', 'Fennel', 'Kale', 'Mangoes', 'Parsnips', 'Radishes'],
+  'Meat & Seafood': ['Cod', 'Crab', 'Pork chops', 'Turkey breast', 'Sardines'],
+  'Dairy & Eggs': ['Cottage cheese', 'Cream cheese', 'Half and half', 'Mozzarella', 'Sour cream'],
+  Bakery: ['Baguette', 'Brioche', 'Rye bread', 'Tortilla wraps'],
+  Frozen: ['Frozen berries', 'Frozen broccoli', 'Frozen corn', 'Frozen waffles', 'Frozen spinach'],
+  Pantry: ['Almond butter', 'Cocoa powder', 'Honey', 'Tahini', 'Vanilla extract', 'White sugar'],
+  'Canned Goods': ['Cannellini beans', 'Coconut milk', 'Kidney beans', 'Tomato paste', 'White beans'],
+  'Pasta & Grains': ['Basmati rice', 'Bulgur', 'Farro', 'Orzo'],
+  Household: ['Batteries', 'Coffee filters', 'Dishwasher tablets', 'Laundry sheets', 'Parchment paper', 'Sponges'],
+}
+
+export const longTripWeek = '2027-02-01'
+const longTripRecipe = {
+  ...recipe,
+  id: 'long-trip-recipe',
+  title: 'Synthetic long shopping trip',
+  ingredients: [
+    ...recipe.ingredients,
+    ...Object.entries(additionalAisles).flatMap(([groceryCategory, names]) => names.map((ingredientName) => ({
+      id: `long-${ingredientName}`, ingredientName, originalText: `2 ${ingredientName}`, quantity: 2, groceryCategory,
+    }))),
+  ],
+}
+
+export const longTripFixture = {
+  ...fixture,
+  data: {
+    recipes: [longTripRecipe],
+    pantryItems: [{
+      id: 'usually-have-oil', key: 'olive oil', name: 'Olive oil',
+      category: 'Pantry', alwaysHave: true, ...dates,
+    }],
+    mealPlans: [{ ...fixture.data.mealPlans[0], id: 'long-trip-plan', weekStart: longTripWeek }],
+    plannedMeals: [{
+      ...fixture.data.plannedMeals[0], id: 'long-trip-dinner', planId: 'long-trip-plan',
+      date: longTripWeek, recipeId: longTripRecipe.id,
+    }],
+  },
+}

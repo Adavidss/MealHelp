@@ -75,6 +75,7 @@ export function GroceryPage() {
   const pageRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const addInput = useRef<HTMLInputElement>(null)
+  const matchList = useRef<HTMLUListElement>(null)
   const undoButton = useRef<HTMLButtonElement>(null)
   const pendingFocus = useRef<{ trigger: HTMLInputElement; nextId?: string }>(null)
   const [adding, setAdding] = useState(false)
@@ -103,9 +104,8 @@ export function GroceryPage() {
   const exactMatches = inputName ? activeItems.filter((item) =>
     item.key === inputKey || normalizeSearch(item.name) === exactName,
   ) : []
-  const exactItem = exactMatches.length === 1 ? exactMatches[0] : undefined
-  const findItem = exactItem && !exactItem.checked && !exactItem.haveIt &&
-    (!exactItem.pantryStaple || exactItem.haveIt === false) ? exactItem : undefined
+  // Finding an existing purchase must not reopen it or decide its pantry status.
+  const findItem = exactMatches.length === 1 ? exactMatches[0] : undefined
 
   const { pantryChecks, toBuy, done } = useMemo(() => {
     const pantryChecks: GroceryItem[] = []
@@ -376,6 +376,12 @@ export function GroceryPage() {
         <div
           className={styles.listInputs}
           onFocus={() => setEntryFocused(true)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !newItem) return
+            event.preventDefault()
+            setNewItem('')
+            addInput.current?.focus()
+          }}
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) setEntryFocused(false)
           }}
@@ -383,6 +389,8 @@ export function GroceryPage() {
           <form className={styles.addRow} onSubmit={(event) => {
             event.preventDefault()
             if (findItem) openMatch(findItem)
+            else if (matches.length === 1) openMatch(matches[0])
+            else if (matches.length > 1) matchList.current?.querySelector('button')?.focus()
             else void addItem()
           }}>
             <input
@@ -390,16 +398,10 @@ export function GroceryPage() {
               className="input"
               aria-label="Add or find a grocery item"
               placeholder="Add or find an item"
-              enterKeyHint={findItem ? 'search' : 'go'}
+              enterKeyHint={findItem || matches.length ? 'search' : 'go'}
               autoComplete="off"
               value={newItem}
               onChange={(event) => setNewItem(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && newItem) {
-                  event.preventDefault()
-                  setNewItem('')
-                }
-              }}
             />
             {newItem ? (
               <button type="button" className="btn btn-ghost btn-icon" aria-label="Clear item entry" onClick={() => {
@@ -410,10 +412,11 @@ export function GroceryPage() {
               </button>
             ) : null}
             <button
-              type="submit"
+              type="button"
               className="btn btn-primary btn-icon"
               aria-label={findItem ? `Find ${findItem.name} on the list` : 'Add item'}
               disabled={!newItem.trim() || adding}
+              onClick={() => { if (findItem) openMatch(findItem); else void addItem() }}
               onPointerDown={(event) => {
                 if (document.activeElement === addInput.current) event.preventDefault()
               }}
@@ -422,7 +425,7 @@ export function GroceryPage() {
             </button>
           </form>
           {matches.length ? (
-            <ul className={styles.matches} aria-label="On your list">
+            <ul ref={matchList} className={styles.matches} aria-label="On your list">
               {matches.map((item) => (
                 <li key={item.id}>
                   <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={() => openMatch(item)}>
@@ -715,7 +718,7 @@ function GroceryRow({
           {item.name}
           {item.optional ? <small className="muted"> (optional)</small> : null}
           {item.haveIt ? <small className={styles.owned}>Already have it</small> : null}
-          {item.quantityReview && !item.quantityOverride ? (
+          {!done && item.quantityReview && !item.quantityOverride ? (
             <small className={styles.owned}>
               {remainingGroceryQuantities(item.quantities, item.quantityReview.covered) ? 'More needed' : 'Check amount'}
             </small>

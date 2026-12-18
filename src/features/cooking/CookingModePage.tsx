@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, List, Minus, Plus, Timer, X } from 'lucide-r
 import { db } from '@/db/database'
 import { useSettings } from '@/app/SettingsContext'
 import { formatMinutes } from '@/utils/date'
+import { newId } from '@/utils/id'
 import { displayIngredientSections } from '@/features/recipes/ingredientDisplay'
 import { FinishCookingDialog } from './FinishCookingDialog'
 import { formatCountdown, useTimers } from './useTimers'
@@ -50,6 +51,7 @@ function CookingSession({ recipeId, progressKey, plannedMealId, plannedServings 
   const { settings } = useSettings()
   const recipe = useLiveQuery(async () => (recipeId ? await db.recipes.get(recipeId) : undefined) ?? null, [recipeId])
   const [saved] = useState(() => readCookingProgress(progressKey))
+  const [eventId] = useState(() => saved?.eventId ?? newId('cook'))
   const [position, setStep] = useState(saved?.step ?? 0)
   const [checked, setChecked] = useState(() => new Set(saved?.checked ?? []))
   const [adjustedServings, setAdjustedServings] = useState(saved?.servings)
@@ -57,6 +59,7 @@ function CookingSession({ recipeId, progressKey, plannedMealId, plannedServings 
   const [finishing, setFinishing] = useState(false)
   const [showingSteps, setShowingSteps] = useState(false)
   const [showingIngredients, setShowingIngredients] = useState(false)
+  const finished = useRef(false)
 
   const { timers, start, dismiss } = useTimers()
   useWakeLock(settings.keepScreenAwakeWhileCooking)
@@ -67,10 +70,11 @@ function CookingSession({ recipeId, progressKey, plannedMealId, plannedServings 
     setStep((current) => Math.max(0, Math.min(lastScreen, Math.min(current, lastScreen) + change)))
   }, [lastScreen])
 
+  const recipeLoaded = Boolean(recipe)
   useEffect(() => {
-    if (!progressKey || !recipe) return
-    saveCookingProgress(progressKey, { step, checked: [...checked], servings })
-  }, [progressKey, recipe, step, checked, servings])
+    if (!progressKey || !recipeLoaded || finished.current) return
+    saveCookingProgress(progressKey, { step, checked: [...checked], servings, eventId })
+  }, [progressKey, recipeLoaded, step, checked, servings, eventId])
 
   const scale = useMemo(() => {
     if (!recipe?.servings || !servings) return 1
@@ -415,10 +419,12 @@ function CookingSession({ recipeId, progressKey, plannedMealId, plannedServings 
         open={finishing}
         recipe={recipe}
         defaultServings={servings}
+        eventId={eventId}
         plannedMealId={plannedMealId}
         onClose={() => setFinishing(false)}
         onDone={() => {
-          // Cooked and logged: there is no half-finished meal to come back to.
+          // A recipe update from logging must not write the finished step back.
+          finished.current = true
           clearCookingProgress(progressKey)
           navigate(`/recipes/${recipe.id}`)
         }}

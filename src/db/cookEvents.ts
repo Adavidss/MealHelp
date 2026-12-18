@@ -1,4 +1,5 @@
 import { db } from './database'
+import { updatePlannedMeal } from './plans'
 import type { CookEvent, CookFeedback, FeedbackTag, FeedbackVerdict, Recipe } from '@/models'
 import { newId, nowISO } from '@/utils/id'
 import { todayISO } from '@/utils/date'
@@ -15,13 +16,13 @@ export async function recordCookEvent(input: {
   date?: string
   plannedMealId?: string
   notes?: string
-}): Promise<CookEvent> {
+}, eventId = newId('cook')): Promise<CookEvent> {
   const now = nowISO()
   const date = input.date ?? todayISO()
   const consumed = Math.min(input.servingsConsumed ?? 0, input.servingsMade)
 
   const event: CookEvent = {
-    id: newId('cook'),
+    id: eventId,
     recipeId: input.recipe.id,
     recipeTitle: input.recipe.title,
     date,
@@ -48,6 +49,25 @@ export async function recordCookEvent(input: {
   })
 
   return event
+}
+
+/** Commit the cook and its related changes together. A resumed save can repeat safely. */
+export async function finishCookSession(
+  { eventId, ...input }: Parameters<typeof recordCookEvent>[0] & { eventId?: string },
+  feedback?: Pick<Parameters<typeof recordFeedback>[0], 'verdict' | 'rating' | 'tags'>,
+): Promise<CookEvent> {
+  return db.transaction('rw', [db.cookEvents, db.recipes, db.feedback, db.plannedMeals, db.mealPlans], async () => {
+    const savedEvent = eventId ? await db.cookEvents.get(eventId) : undefined
+    if (savedEvent?.recipeId === input.recipe.id && savedEvent.plannedMealId === input.plannedMealId) return savedEvent
+    const event = await recordCookEvent(input, savedEvent ? undefined : eventId)
+    if (feedback) {
+      await recordFeedback({ recipeId: input.recipe.id, cookEventId: event.id, ...feedback })
+    }
+    if (input.plannedMealId) {
+      await updatePlannedMeal(input.plannedMealId, { sourceCookEventId: event.id })
+    }
+    return event
+  })
 }
 
 export async function listCookEvents(): Promise<CookEvent[]> {

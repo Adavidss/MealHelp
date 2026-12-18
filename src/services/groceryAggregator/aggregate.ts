@@ -195,23 +195,30 @@ export function sortGroceryItems(
   })
 }
 
-function refreshShoppingStatus(item: GroceryItem, previous: GroceryItem, stamp: string): GroceryItem {
+export function reconcileShoppingCoverage(item: GroceryItem, previous: GroceryItem, stamp: string): GroceryItem {
   if (item.quantityOverride) return item
 
-  const review = previous.quantityReview ?? ((previous.checked || previous.haveIt)
-    ? { covered: previous.quantities, fromPantry: previous.haveIt, wasArchived: previous.archived }
-    : undefined)
+  const done = previous.checked || previous.haveIt
+  const review = done ? {
+    covered: previous.quantityReview?.covered ?? previous.quantities,
+    fromPantry: previous.haveIt,
+    wasArchived: previous.archived,
+  } : previous.quantityReview
   if (!review) return item
 
-  const oldLabel = shoppingQuantityLabel({ quantities: review.covered })
-  const newLabel = shoppingQuantityLabel({ quantities: item.quantities })
   const remaining = remainingGroceryQuantities(item.quantities, review.covered)
-  const covered = oldLabel === newLabel || remaining?.length === 0
-  if (covered && !previous.quantityReview) return item
+  const covered = remaining
+    ? remaining.length === 0
+    : shoppingQuantityLabel({ quantities: review.covered }) === shoppingQuantityLabel({ quantities: item.quantities })
   if (covered) {
-    return { ...item, checked: true, haveIt: review.fromPantry, archived: review.wasArchived, quantityReview: undefined, updatedAt: stamp }
+    const surplus = remainingGroceryQuantities(review.covered, item.quantities)
+    const quantityReview = surplus?.length ? review : undefined
+    // Preserve older purchases through a reduced plan without restamping an
+    // unchanged check-off as a new shopper action.
+    if (done) return { ...item, quantityReview }
+    return { ...item, checked: true, haveIt: review.fromPantry, archived: review.wasArchived, quantityReview, updatedAt: stamp }
   }
-  if (previous.quantityReview) return item
+  if (!done) return item
   return { ...item, checked: false, haveIt: false, archived: undefined, quantityReview: review, updatedAt: stamp }
 }
 
@@ -257,7 +264,7 @@ export function mergeGroceryLists(
       // sync would overwrite the other phone's real ticks with these.
       updatedAt: old.updatedAt,
     }
-    return generatedAt ? refreshShoppingStatus(mergedItem, old, generatedAt) : mergedItem
+    return generatedAt ? reconcileShoppingCoverage(mergedItem, old, generatedAt) : mergedItem
   })
 
   const nextKeys = new Set(next.map((item) => item.key))
@@ -271,7 +278,7 @@ export function mergeGroceryLists(
         manual: true,
         manualPurchase: undefined,
       }
-      merged.push(generatedAt ? refreshShoppingStatus(purchase, item, generatedAt) : purchase)
+      merged.push(generatedAt ? reconcileShoppingCoverage(purchase, item, generatedAt) : purchase)
     } else if (item.manual) {
       merged.push(item)
     }

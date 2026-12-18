@@ -48,7 +48,7 @@ export interface GroceryItem {
   checked: boolean
   /** A completed purchase hidden with Clear checked items. */
   archived?: boolean
-  /** Earlier coverage retained when a plan change reopens this item. */
+  /** Earlier purchase coverage retained across plan changes. */
   quantityReview?: GroceryQuantityReview
 
   /** Added by hand rather than derived from a recipe. */

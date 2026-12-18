@@ -16,7 +16,7 @@ import {
   setPantryDecision,
   toggleGroceryItem,
 } from './grocery'
-import { addPlannedMeal, getOrCreatePlan } from './plans'
+import { addPlannedMeal, getOrCreatePlan, deletePlannedMeal, updatePlannedMeal } from './plans'
 import { ingredientsFrom, makeRecipe } from '@/test/factories'
 import { parseShoppingQuantity, remainingGroceryQuantities, shoppingQuantityLabel } from '@/services/groceryAggregator/shoppingQuantity'
 import { priceOfItem } from '@/services/pricing'
@@ -263,6 +263,69 @@ describe('shopping from an existing list', () => {
 })
 
 describe('rebuilding after shopping', () => {
+  it('keeps known weight coverage when a mid-trip plan change removes a separate unit', async () => {
+    const roast = makeRecipe({ title: 'Roast vegetables', servings: 4, ingredients: ingredientsFrom(['1 kg carrots']) })
+    const soup = makeRecipe({ title: 'Carrot soup', servings: 4, ingredients: ingredientsFrom(['500 g carrots']) })
+    const salad = makeRecipe({ title: 'Carrot salad', servings: 4, ingredients: ingredientsFrom(['1 bunch carrots']) })
+    const extra = makeRecipe({ ingredients: ingredientsFrom(['1 cup olive oil', '1 lemon']) })
+    await db.recipes.bulkPut([roast, soup, salad, extra])
+    const priorWeek = '2026-08-10'
+    const priorPlan = await getOrCreatePlan(priorWeek)
+    const priorCook = await addPlannedMeal({
+      planId: priorPlan.id, date: '2026-08-16', mealType: 'dinner', kind: 'recipe', recipeId: roast.id, servings: 8,
+    })
+    const priorList = (await rebuildGroceryList(priorWeek))!
+    await toggleGroceryItem(priorWeek, priorList.items[0].id, true)
+    const priorSnapshot = await getGroceryList(priorWeek)
+    const plan = await getOrCreatePlan(WEEK)
+    const cook = await addPlannedMeal({
+      planId: plan.id, date: WEEK, mealType: 'dinner', kind: 'recipe', recipeId: roast.id, servings: 4,
+    })
+    await addPlannedMeal({
+      planId: plan.id, date: '2026-08-18', mealType: 'dinner', kind: 'leftover',
+      recipeId: roast.id, sourcePlannedMealId: priorCook.id, servings: 4,
+    })
+    await addPlannedMeal({
+      planId: plan.id, date: '2026-08-19', mealType: 'dinner', kind: 'recipe', recipeId: soup.id, servings: 4,
+    })
+    const removedDinner = await addPlannedMeal({
+      planId: plan.id, date: '2026-08-20', mealType: 'dinner', kind: 'recipe', recipeId: salad.id, servings: 4,
+    })
+    await addRecipeToGroceryList(WEEK, extra, { excludedIngredientIds: [extra.ingredients[0].id] })
+    await addManualGroceryItem(WEEK, '2 paper towels')
+    const initial = (await rebuildGroceryList(WEEK))!
+    const carrots = initial.items.find((item) => item.key === 'carrot')!
+    const towels = initial.items.find((item) => item.category === 'Household')!
+    expect(carrots.quantities).toHaveLength(2)
+    expect(carrots.quantities).toEqual(expect.arrayContaining([{ amount: 1.5, unit: 'kg' }, { amount: 1, unit: 'bunch' }]))
+    expect(carrots.sources).toHaveLength(3)
+    expect(names(initial.items)).toEqual(['Carrots', 'Lemon', 'Paper towels'])
+    await toggleGroceryItem(WEEK, carrots.id, true)
+    await toggleGroceryItem(WEEK, towels.id, true)
+
+    await updatePlannedMeal(cook.id, { servings: 8 })
+    await deletePlannedMeal(removedDinner.id)
+    const changed = (await rebuildGroceryList(WEEK))!
+    const updatedCarrots = changed.items.find((item) => item.id === carrots.id)!
+    expect(updatedCarrots.checked).toBe(false)
+    expect(updatedCarrots.quantities).toEqual([{ amount: 2.5, unit: 'kg' }])
+    expect(shoppingQuantityLabel(updatedCarrots)).toBe('1 kg')
+    expect(changed.items.find((item) => item.id === towels.id)).toMatchObject({ checked: true, manual: true })
+    expect(changed.items.find((item) => item.key === 'lemon')?.checked).toBe(false)
+    expect(await getGroceryList(priorWeek)).toEqual(priorSnapshot)
+  })
+
+  it('reopens a measured purchase even when both totals share a rounded label', async () => {
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['1 kg carrots']), servings: 100 })
+    await db.recipes.put(recipe)
+    const initial = await addRecipeToGroceryList(WEEK, recipe, { servings: 149 })
+    expect(shoppingQuantityLabel(initial.items[0])).toBe('1 1/2 kg')
+    await toggleGroceryItem(WEEK, initial.items[0].id, true)
+    const updated = await addRecipeToGroceryList(WEEK, recipe, { servings: 150 })
+    expect(updated.items[0].checked).toBe(false)
+    expect(shoppingQuantityLabel(updated.items[0])).toBe('0.01 kg')
+  })
+
   it('reopens a completed ingredient for just the additional amount after a serving change', async () => {
     const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 lemons']), servings: 4 })
     await db.recipes.put(recipe)
@@ -292,6 +355,21 @@ describe('rebuilding after shopping', () => {
     expect(smaller.items[0]).toMatchObject({ id, archived: true, checked: true })
   })
 
+  it('retains original purchase coverage across a smaller and then larger plan', async () => {
+    const recipe = makeRecipe({ ingredients: ingredientsFrom(['1 kg carrots']), servings: 4 })
+    await db.recipes.put(recipe)
+    const initial = await addRecipeToGroceryList(WEEK, recipe)
+    const id = initial.items[0].id
+    await toggleGroceryItem(WEEK, id, true)
+    const bought = (await getGroceryList(WEEK))!.items[0]
+    const smaller = await addRecipeToGroceryList(WEEK, recipe, { servings: 2 })
+    expect(smaller.items[0]).toMatchObject({ id, checked: true, updatedAt: bought.updatedAt })
+    expect(shoppingQuantityLabel(smaller.items[0])).toBe('1/2 kg')
+    const larger = await addRecipeToGroceryList(WEEK, recipe, { servings: 6 })
+    expect(larger.items[0]).toMatchObject({ id, checked: false })
+    expect(shoppingQuantityLabel(larger.items[0])).toBe('1/2 kg')
+  })
+
   it('keeps an explicit shopping amount through a plan edit', async () => {
     const recipe = makeRecipe({ ingredients: ingredientsFrom(['2 lemons']), servings: 4 })
     await db.recipes.put(recipe)
@@ -304,10 +382,27 @@ describe('rebuilding after shopping', () => {
     expect(shoppingQuantityLabel(larger.items[0])).toBe('5')
   })
 
+  it('subtracts known weight alongside unmeasured package descriptions', () => {
+    const box = { freeform: 'one market box' }
+    const loose = { freeform: 'loose carrots for garnish' }
+    const covered = [{ amount: 500, unit: 'g' }, box]
+    const needed = [{ amount: 1.25, unit: 'kg' }, box, loose]
+
+    expect(remainingGroceryQuantities(needed, covered)).toEqual([
+      { amount: 0.75, unit: 'kg' }, loose,
+    ])
+    expect(remainingGroceryQuantities([{ amount: 500, unit: 'g' }, box], covered)).toEqual([])
+    expect(remainingGroceryQuantities([box], [loose])).toBeNull()
+  })
+
   it('subtracts compatible units, preserves rounded purchases, and flags quantities it cannot compare', () => {
     expect(remainingGroceryQuantities([{ amount: 6, unit: 'tsp' }], [{ amount: 1, unit: 'tbsp' }]))
       .toEqual([{ amount: 3, unit: 'tsp' }])
     expect(remainingGroceryQuantities([{ amount: 2 }], [{ amount: 1.5 }])).toEqual([])
+    expect(remainingGroceryQuantities(
+      [{ amount: 400, unit: 'g' }, { amount: 1, unit: 'package' }],
+      [{ amount: 200, unit: 'g' }, { amount: 1, unit: 'bunch' }],
+    )).toEqual([{ amount: 200, unit: 'g' }, { amount: 1, unit: 'package' }])
     expect(remainingGroceryQuantities([{ amount: 400, unit: 'g' }], [{ amount: 2 }])).toBeNull()
     expect(remainingGroceryQuantities([{ freeform: 'family pack' }], [{ amount: 2 }])).toBeNull()
   })

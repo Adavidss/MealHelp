@@ -1,6 +1,6 @@
 import type { GroceryItem, SyncSnapshot, Tombstone } from '@/models'
 import { DEVICE_ONLY_SETTINGS, SYNCED_TABLES, SYNC_VERSION } from '@/models'
-import { mergeGroceryLists } from '@/services/groceryAggregator'
+import { mergeGroceryLists, reconcileShoppingCoverage } from '@/services/groceryAggregator'
 
 /**
  * Merging two phones' worth of a kitchen.
@@ -100,6 +100,7 @@ export function mergeGroceryRecords(
   const base = earlierRebuiltLater ? earlier : latest
   const other = earlierRebuiltLater ? latest : earlier
   const builtAt = typeof base.generatedAt === 'string' ? base.generatedAt : ''
+  const otherBuiltAt = typeof other.generatedAt === 'string' ? other.generatedAt : ''
 
   const baseItems = (base.items as GroceryItem[] | undefined) ?? []
   const otherItems = (other.items as GroceryItem[] | undefined) ?? []
@@ -139,18 +140,22 @@ export function mergeGroceryRecords(
       items.push(item)
       continue
     }
-    const newerStatus = itemStamp(match) > itemStamp(item)
-    const newerAisle = aisleStamp(match) > aisleStamp(item)
-    const newerQuantity = quantityStamp(match) > quantityStamp(item)
     const attachPurchase = !item.purchaseAddedAt && !item.manual &&
       !item.manualPurchase && Boolean(match.purchaseAddedAt && match.manual)
+    const itemStatusAt = itemStamp(item)
+    const matchStatusAt = itemStamp(match)
+    // An unchecked supplemental purchase does not uncheck the planned portion.
+    const hasMatchingStatus = !attachPurchase || Boolean(match.checked || match.haveIt || match.quantityReview)
+    const newerStatus = hasMatchingStatus && matchStatusAt > itemStatusAt
+    const newerAisle = aisleStamp(match) > aisleStamp(item)
+    const newerQuantity = quantityStamp(match) > quantityStamp(item)
     const combined = attachPurchase ? mergeGroceryLists([match], [item])[0] : undefined
     if (!newerStatus && !newerAisle && !newerQuantity && !attachPurchase) {
       items.push(item)
       continue
     }
     changed = true
-    items.push({
+    const mergedItem: GroceryItem = {
       ...item,
       ...(combined ? {
         manualPurchase: combined.manualPurchase,
@@ -170,13 +175,21 @@ export function mergeGroceryRecords(
       } : {}),
       ...(newerAisle || newerQuantity ? {
         aisleOverride: newerAisle ? match.aisleOverride : item.aisleOverride,
-        category: newerAisle ? match.aisleOverride : item.category,
+        category: newerAisle ? match.aisleOverride ?? item.category : item.category,
         aisleUpdatedAt: aisleStamp(newerAisle ? match : item),
         quantityOverride: newerQuantity ? match.quantityOverride : item.quantityOverride,
         quantityUpdatedAt: quantityStamp(newerQuantity ? match : item),
         detailsUpdatedAt: [item.detailsUpdatedAt ?? '', match.detailsUpdatedAt ?? ''].sort()[1],
       } : {}),
-    })
+    }
+    // An offline check covers the amount on that device. Recompute the
+    // remainder if the other device rebuilt the plan or added a purchase.
+    const priorStatus = newerStatus ? match : item
+    const needsCoverage = attachPurchase || (newerStatus && builtAt > otherBuiltAt)
+    const coverageStamp = [builtAt, itemStatusAt, matchStatusAt].sort()[2]
+    items.push(needsCoverage && Array.isArray(mergedItem.quantities) && Array.isArray(priorStatus.quantities)
+      ? reconcileShoppingCoverage(mergedItem, priorStatus, coverageStamp)
+      : mergedItem)
   }
   for (const item of otherItems) {
     if (seen.has(item.key) || isRemoved(item)) continue

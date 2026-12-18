@@ -390,6 +390,11 @@
   background: var(--surface-sunk);
 }
 
+.matches button > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .matches small {
   color: var(--ink-soft);
   white-space: nowrap;

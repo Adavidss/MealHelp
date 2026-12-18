@@ -51,6 +51,10 @@ export function formatAmount(value: number): string {
  * counter.
  */
 export function formatShoppingQuantity(quantity: GroceryQuantity): string {
+  if (!quantity.freeform && quantity.unit && quantity.amount != null &&
+    quantity.amount > 0 && formatAmount(quantity.amount) === '0') {
+    return `${quantity.amount} ${formatUnit(quantity.unit, quantity.amount)}`
+  }
   if (quantity.freeform || quantity.unit || quantity.amount == null) {
     return formatQuantity(quantity)
   }

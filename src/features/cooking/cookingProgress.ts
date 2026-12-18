@@ -17,6 +17,7 @@ export interface CookingProgress {
   step: number
   checked: string[]
   servings?: number
+  eventId?: string
   at: number
 }
 
@@ -50,6 +51,7 @@ export function readCookingProgress(sessionKey: string): CookingProgress | undef
   return {
     ...progress,
     servings: servings !== undefined && Number.isFinite(servings) && servings > 0 ? servings : undefined,
+    eventId: typeof progress.eventId === 'string' && progress.eventId.startsWith('cook_') ? progress.eventId : undefined,
     checked: progress.checked.filter((id) => typeof id === 'string'),
   }
 }
